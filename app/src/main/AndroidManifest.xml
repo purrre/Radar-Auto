@@ -135,6 +135,16 @@
             android:name=".service.UnidenThreatSummaryService"
             android:exported="false" />
 
+        <!-- Explicit PendingIntent target for hardware-filtered background BLE scan matches. -->
+        <receiver
+            android:name=".uniden.BleAutoConnectScanReceiver"
+            android:enabled="true"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="${applicationId}.BLE_AUTO_CONNECT_SCAN_MATCH" />
+            </intent-filter>
+        </receiver>
+
         <receiver
             android:name=".sabre.SabreBroadcastReceiver"
             android:enabled="true"
