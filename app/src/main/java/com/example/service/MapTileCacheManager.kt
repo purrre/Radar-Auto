@@ -523,7 +523,7 @@ internal class TomTomFallbackTileDownloader(
                     loadFromKeylessFallback(fallbackSource, pMapTileIndex, generationAtStart)
                 }
                 primaryResult is TileFetchOutcome.Success && isWanted() -> {
-                    decodeAndCache(source, pMapTileIndex, primaryResult.bytes)
+                    decodeAndCache(source, pMapTileIndex, primaryResult, primaryUrl)
                 }
                 else -> null
             }
@@ -577,35 +577,54 @@ internal class TomTomFallbackTileDownloader(
             if (fallbackUrl.isBlank() || !isWanted()) return null
 
             val fallbackResult = fetchTileBytes(fallbackSource, fallbackUrl, pMapTileIndex, isWanted)
-            val bytes = (fallbackResult as? TileFetchOutcome.Success)?.bytes ?: return null
+            val outcome = fallbackResult as? TileFetchOutcome.Success ?: return null
             if (!isWanted()) return null
-            return decodeAndCache(fallbackSource, pMapTileIndex, bytes)
+            return decodeAndCache(fallbackSource, pMapTileIndex, outcome, fallbackUrl)
         }
 
         private fun decodeAndCache(
             source: OnlineTileSourceBase,
             pMapTileIndex: Long,
-            bytes: ByteArray
+            outcome: TileFetchOutcome.Success,
+            tileUrl: String
         ): Drawable? {
+            val bytes = outcome.bytes
+            val shouldPersistForSharedFetch = outcome.claimPostProcess()
             val cacheKey = TileCacheKeys.memoryKey(source.name(), pMapTileIndex)
-            if (!TilePayloadValidator.validate(bytes).accepted) {
+            fun rejectFetchedTile() {
                 fetchCoordinator.memoryCache.remove(cacheKey)
+                if (shouldPersistForSharedFetch) {
+                    fetchCoordinator.recordRejectedTileForUrl(tileUrl)
+                }
+            }
+            if (!TilePayloadValidator.validate(bytes).accepted) {
+                rejectFetchedTile()
                 return null
             }
             val drawable = runCatching {
                 source.getDrawable(ByteArrayInputStream(bytes))
             }.getOrNull()
             if (drawable == null) {
-                fetchCoordinator.memoryCache.remove(cacheKey)
+                rejectFetchedTile()
                 return null
             }
             if (drawable is BitmapDrawable && TileImageBlanknessInspector.isClearlyBlankBitmap(drawable.bitmap)) {
                 // Fully transparent/tiny provider error placeholders must never become durable successes.
-                fetchCoordinator.memoryCache.remove(cacheKey)
+                rejectFetchedTile()
                 return null
             }
-            runCatching {
-                cacheWriter.saveFile(source, pMapTileIndex, ByteArrayInputStream(bytes), null)
+            if (shouldPersistForSharedFetch) {
+                fetchCoordinator.memoryCache.put(
+                    cacheKey,
+                    CachedTilePayload(
+                        bytes = bytes,
+                        expiresAtMs = System.currentTimeMillis() + MapTileCachePolicy.ttlMillisForSource(source.name())
+                    )
+                )
+                fetchCoordinator.recordAcceptedTileForUrl(tileUrl)
+                runCatching {
+                    cacheWriter.saveFile(source, pMapTileIndex, ByteArrayInputStream(bytes), null)
+                }
             }
             return drawable
         }

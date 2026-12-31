@@ -211,6 +211,10 @@ class TileFetchRuntimeTest {
         assertEquals(1, transportCalls.get())
         assertEquals(8, outcomes.size)
         assertTrue(outcomes.all { it is TileFetchOutcome.Success })
+        assertEquals(
+            1,
+            outcomes.filterIsInstance<TileFetchOutcome.Success>().count { it.claimPostProcess() }
+        )
         assertEquals(0, coordinator.inFlightCountForTest())
         scope.cancel()
     }
@@ -293,6 +297,35 @@ class TileFetchRuntimeTest {
         assertTrue(second is TileFetchOutcome.Failure)
         assertEquals(TileFetchFailureKind.NEGATIVE_BACKOFF, (second as TileFetchOutcome.Failure).kind)
         assertEquals(1, transportCalls.get())
+        scope.cancel()
+    }
+
+    @Test
+    fun `rejected transport successful imagery enters bounded negative backoff`() {
+        val transportCalls = AtomicInteger(0)
+        val transport = TileTransport { _, _ ->
+            transportCalls.incrementAndGet()
+            TileWireResponse(httpCode = 200, bytes = pngLikePayload(), contentType = "image/png")
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val coordinator = ResilientTileFetchCoordinator(
+            transport = transport,
+            failureBackoff = TileFailureBackoffTracker(
+                initialDelayMs = 10_000L,
+                maxDelayMs = 10_000L,
+                randomUnitProvider = { 0.5 }
+            ),
+            scope = scope,
+            maxParallelNetworkFetches = 1,
+            maxAttempts = 1
+        )
+        val url = "https://tiles.example.test/blank/4/9/7.png"
+        coordinator.recordRejectedTileForUrl(url)
+
+        val outcome = coordinator.fetchBlocking(request(url))
+        assertTrue(outcome is TileFetchOutcome.Failure)
+        assertEquals(TileFetchFailureKind.NEGATIVE_BACKOFF, (outcome as TileFetchOutcome.Failure).kind)
+        assertEquals(0, transportCalls.get())
         scope.cancel()
     }
 

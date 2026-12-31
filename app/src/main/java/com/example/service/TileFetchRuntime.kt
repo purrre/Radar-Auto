@@ -22,6 +22,7 @@ import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.min
 import kotlin.math.roundToLong
@@ -528,7 +529,15 @@ internal sealed class TileFetchOutcome {
     data class Success(
         val bytes: ByteArray,
         val httpCode: Int
-    ) : TileFetchOutcome()
+    ) : TileFetchOutcome() {
+        private val postProcessClaimed = AtomicBoolean(false)
+
+        /**
+         * De-duplicated consumers share this outcome object. Exactly one consumer may perform
+         * validation-driven memory/disk persistence and backoff accounting for the single network fetch.
+         */
+        internal fun claimPostProcess(): Boolean = postProcessClaimed.compareAndSet(false, true)
+    }
 
     data class Failure(
         val kind: TileFetchFailureKind,
@@ -660,6 +669,22 @@ internal class ResilientTileFetchCoordinator(
         synchronized(inFlightLock) { return inFlight[key]?.consumerCount?.get() ?: 0 }
     }
 
+    /**
+     * Records a transport-successful payload that later failed bitmap decode/blankness validation.
+     * The tile is not cached, but redraw loops are still throttled until the bounded negative
+     * cooldown expires, at which point recovery is retried automatically.
+     */
+    internal fun recordRejectedTileForUrl(url: String, nowMs: Long = clockMs()) {
+        if (url.isBlank()) return
+        failureBackoff.recordFailure(TileCacheKeys.dedupeKeyForUrl(url), nowMs)
+    }
+
+    /** Clears negative backoff only after a fetched payload has decoded into usable imagery. */
+    internal fun recordAcceptedTileForUrl(url: String) {
+        if (url.isBlank()) return
+        failureBackoff.recordSuccess(TileCacheKeys.dedupeKeyForUrl(url))
+    }
+
     internal fun resetForTesting() {
         val jobs = synchronized(inFlightLock) {
             val values = inFlight.values.toList()
@@ -725,14 +750,9 @@ internal class ResilientTileFetchCoordinator(
                 if (wire.cancelled || !shared.hasConsumers()) return TileFetchOutcome.Cancelled
                 when (val outcome = TileResponseClassifier.classify(wire)) {
                     is TileFetchOutcome.Success -> {
-                        failureBackoff.recordSuccess(shared.dedupeKey)
-                        memoryCache.put(
-                            shared.request.cacheKey,
-                            CachedTilePayload(
-                                bytes = outcome.bytes,
-                                expiresAtMs = clockMs() + shared.request.cacheTtlMs
-                            )
-                        )
+                        // Do not insert into the shared memory cache here: transport validation can
+                        // only inspect bytes/content type. The osmdroid integration caches the payload
+                        // only after bitmap decode and blankness validation succeed.
                         return outcome
                     }
                     TileFetchOutcome.Cancelled -> return TileFetchOutcome.Cancelled
