@@ -1238,7 +1238,19 @@ internal class RadarNavSurfaceController(
             }
 
             val textSizePx = ENLARGED_ROUTE_PILL_TEXT_SIZE_SP * scale * d
-            val textTypeface = enlargedRoutePillBoldMonospaceTypeface
+            val typefaceTheme = if (fullUiTokens != null) {
+                runtimeTheme.fullUiTheme
+            } else {
+                com.example.state.FullUiTheme.OG
+            }
+            val textTypeface = if (fullUiTokens != null) {
+                com.example.theme.FullUiTypefaceCatalog.typeface(
+                    typefaceTheme,
+                    com.example.theme.FullUiTypefaceRole.TELEMETRY
+                )
+            } else {
+                enlargedRoutePillBoldMonospaceTypeface
+            }
             val primaryTextColor = fullUiTokens?.textPrimaryArgb ?: Color.WHITE
             val baseTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 textSize = textSizePx
@@ -1283,7 +1295,14 @@ internal class RadarNavSurfaceController(
             val fm = baseTextPaint.fontMetrics
             val textHeight = fm.descent - fm.ascent
 
-            val hPad = ENLARGED_ROUTE_PILL_H_PAD_DP * d
+            val horizontalPaddingScale = when (typefaceTheme) {
+                com.example.state.FullUiTheme.WAZE_STYLE -> 0.92f
+                com.example.state.FullUiTheme.GOOGLE_MAPS_STYLE -> 1.12f
+                com.example.state.FullUiTheme.APPLE_MAPS_STYLE -> 1.18f
+                com.example.state.FullUiTheme.SIGNATURE -> 0.86f
+                com.example.state.FullUiTheme.OG -> 1.0f
+            }
+            val hPad = ENLARGED_ROUTE_PILL_H_PAD_DP * d * horizontalPaddingScale
             val vPad = ENLARGED_ROUTE_PILL_V_PAD_DP * d
             val pillW = (totalTextWidth + hPad * 2f).coerceAtLeast(ENLARGED_ROUTE_PILL_MIN_WIDTH_DP * d)
             val pillH = (textHeight + vPad * 2f).coerceAtLeast(ENLARGED_ROUTE_PILL_MIN_HEIGHT_DP * d)
@@ -1299,7 +1318,14 @@ internal class RadarNavSurfaceController(
             val pillLeft = (totalW - pillW) * 0.5f
             val pillTop = (totalH - pillH) * 0.5f
             val pillRect = RectF(pillLeft, pillTop, pillLeft + pillW, pillTop + pillH)
-            val cornerRadius = pillH * 0.5f
+            val cornerRadiusRatio = when (typefaceTheme) {
+                com.example.state.FullUiTheme.WAZE_STYLE -> 0.50f
+                com.example.state.FullUiTheme.GOOGLE_MAPS_STYLE -> 0.36f
+                com.example.state.FullUiTheme.APPLE_MAPS_STYLE -> 0.50f
+                com.example.state.FullUiTheme.SIGNATURE -> 0.16f
+                com.example.state.FullUiTheme.OG -> 0.50f
+            }
+            val cornerRadius = pillH * cornerRadiusRatio
 
             val shadowRect = RectF(pillRect).apply { offset(0f, 4.2f * d) }
             val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -3559,6 +3585,14 @@ internal class RadarNavSurfaceController(
         val clampedSelected = snapshot.selectedIndex
         val activePlan = screen.routeAlternatives.getOrNull(clampedSelected)
         val activePts = activePlan?.points?.takeIf { it.size >= 2 } ?: screen.routePoints
+        val routeLayoutSpec = if (fullUiTokens != null) {
+            com.example.theme.FullUiLayoutCatalog.spec(runtimeTheme.fullUiTheme)
+        } else {
+            null
+        }
+        val routeInnerWidthScale = routeLayoutSpec?.routeWidthScale ?: 1f
+        val routeCasingWidthScale = routeLayoutSpec?.routeCasingWidthScale ?: 1f
+        val routeStrokeCap = if (routeLayoutSpec?.routeUsesButtCap == true) Paint.Cap.BUTT else Paint.Cap.ROUND
 
         if (snapshot.entries.size > 1) {
             val altOutlineArgb = if (fullUiTokens != null) {
@@ -3581,8 +3615,8 @@ internal class RadarNavSurfaceController(
                     setPoints(altGeoPts)
                     outlinePaint.apply {
                         color = altOutlineArgb
-                        strokeWidth = 9.5f * density
-                        strokeCap = Paint.Cap.ROUND
+                        strokeWidth = 9.5f * density * routeCasingWidthScale
+                        strokeCap = routeStrokeCap
                         strokeJoin = Paint.Join.ROUND
                     }
                 }
@@ -3590,8 +3624,8 @@ internal class RadarNavSurfaceController(
                     setPoints(altGeoPts)
                     outlinePaint.apply {
                         color = altFillArgb
-                        strokeWidth = 6.2f * density
-                        strokeCap = Paint.Cap.ROUND
+                        strokeWidth = 6.2f * density * routeInnerWidthScale
+                        strokeCap = routeStrokeCap
                         strokeJoin = Paint.Join.ROUND
                     }
                 }
@@ -3615,8 +3649,8 @@ internal class RadarNavSurfaceController(
                     } else {
                         Color.argb(220, 11, 24, 44)
                     }
-                    strokeWidth = 11.5f * density
-                    strokeCap = Paint.Cap.ROUND
+                    strokeWidth = 11.5f * density * routeCasingWidthScale
+                    strokeCap = routeStrokeCap
                     strokeJoin = Paint.Join.ROUND
                 }
             }
@@ -3624,8 +3658,8 @@ internal class RadarNavSurfaceController(
                 setPoints(activeGeoPts)
                 outlinePaint.apply {
                     color = fullUiTokens?.routePrimaryArgb ?: Color.rgb(0, 229, 255)
-                    strokeWidth = 7.2f * density
-                    strokeCap = Paint.Cap.ROUND
+                    strokeWidth = 7.2f * density * routeInnerWidthScale
+                    strokeCap = routeStrokeCap
                     strokeJoin = Paint.Join.ROUND
                 }
             }
@@ -3646,8 +3680,8 @@ internal class RadarNavSurfaceController(
                     setPoints(activeGeoPts.subList(startIdx, endIdx + 1))
                     outlinePaint.apply {
                         color = tint
-                        strokeWidth = 7.2f * density
-                        strokeCap = Paint.Cap.ROUND
+                        strokeWidth = 7.2f * density * routeInnerWidthScale
+                        strokeCap = routeStrokeCap
                         strokeJoin = Paint.Join.ROUND
                     }
                 }
