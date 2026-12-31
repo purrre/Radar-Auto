@@ -41,6 +41,7 @@ import com.example.sabre.SabreClient
 import com.example.state.ActiveCameraAlert
 import com.example.state.AlertEncounter
 import com.example.state.BogeyTelemetryStatus
+import com.example.state.CarConnectionOwner
 import com.example.state.CarHardwareSpeedSample
 import com.example.state.DemotedRlcPromotionEntry
 import com.example.state.DetectorGpsPoi
@@ -3270,6 +3271,7 @@ class RadarForegroundService : Service() {
     private lateinit var vehicleProfileMonitor: VehicleProfileMonitor
 
     private val speedEnricher = LocationSpeedEnricher()
+    private val vehicleLocationSyncCoordinator = VehicleLocationSyncCoordinator()
     private val tripTracker = TripSessionTracker()
     private val speedLimitProvider = SpeedLimitProvider()
     private val pollingPolicy = AdaptivePollingPolicy()
@@ -3294,17 +3296,47 @@ class RadarForegroundService : Service() {
     private val telemetryGaugeTracker = TelemetryGaugeTracker(
         onStateChanged = { snapshot ->
             if (!RadarAppState.isSimulationLoopActive.value && !SelfModeDriveReplayEngine.isSyntheticReplayActive()) {
-                RadarAppState.updateTelemetryGaugeState(snapshot)
+                if (snapshot.isAltitudeLocked &&
+                    snapshot.currentAltitudeMeters?.isFinite() == true &&
+                    !deadReckoningEngine.isColdStartParkedPinActive()
+                ) {
+                    // Mirror the authoritative tracker lock before deciding visibility; otherwise
+                    // the first lock publication would incorrectly classify itself as pre-lock.
+                    // Parked-pin mode is excluded so a stale pre-garage lock cannot silently defeat
+                    // cold-start altitude suppression on the next barometer frame.
+                    hasAltitudeAccuracyLock = true
+                }
                 val allowColdStartBaroAltitude = deadReckoningEngine.isAnyColdStartDrActive() && hasAltitudeAccuracyLock
-                if ((deadReckoningEngine.isColdStartParkedPinActive() && !allowColdStartBaroAltitude) || !hasAltitudeAccuracyLock) {
+                val suppressCanonicalAltitude =
+                    (deadReckoningEngine.isColdStartParkedPinActive() && !allowColdStartBaroAltitude) ||
+                        !hasAltitudeAccuracyLock
+                // TelemetryGaugeTracker is the sole producer of canonical fused altitude. The
+                // suppression decision is applied before publication so a locked tracker sample
+                // cannot momentarily re-publish altitude while cold-start/accuracy policy hides it.
+                // Mask the public UI copy as well: several phone and Auto altitude badges read
+                // telemetryGaugeState directly, and leaving the locked value visible there would
+                // contradict the canonical `ALT --` suppression during simultaneous rendering.
+                val publishedSnapshot = if (suppressCanonicalAltitude) {
+                    snapshot.copy(
+                        currentAltitudeMeters = null,
+                        isAltitudeLocked = false,
+                        isBarometricAltitude = false
+                    )
+                } else {
+                    snapshot
+                }
+                RadarAppState.updateTelemetryGaugeState(
+                    state = publishedSnapshot,
+                    publishCanonicalAltitude = !suppressCanonicalAltitude
+                )
+                if (suppressCanonicalAltitude) {
+                    RadarAppState.updateCanonicalAltitudeMsl(null)
                     if (lastAltitudeFeet != null) {
                         lastAltitudeFeet = null
-                        RadarAppState.updateCanonicalAltitudeMsl(null)
                         publishFreeDriveLocationInfo(System.currentTimeMillis())
                     }
                 } else if (snapshot.isAltitudeLocked && snapshot.currentAltitudeMeters != null) {
                     val fusedFeet = (snapshot.currentAltitudeMeters * 3.2808399).roundToInt()
-                    RadarAppState.updateCanonicalAltitudeMsl(snapshot.currentAltitudeMeters)
                     if (fusedFeet != lastAltitudeFeet) {
                         lastAltitudeFeet = fusedFeet
                         publishFreeDriveLocationInfo(System.currentTimeMillis())
@@ -3489,12 +3521,10 @@ class RadarForegroundService : Service() {
         when (connType) {
             CarConnection.CONNECTION_TYPE_NATIVE,
             CarConnection.CONNECTION_TYPE_PROJECTION -> {
-                RadarAppState.onCarConnected()
+                RadarAppState.onCarConnected(CarConnectionOwner.CAR_CONNECTION_MONITOR)
             }
             CarConnection.CONNECTION_TYPE_NOT_CONNECTED -> {
-                if (RadarAppState.carWasConnectedInSession.value) {
-                    RadarAppState.onCarDisconnected()
-                }
+                RadarAppState.onCarDisconnected(CarConnectionOwner.CAR_CONNECTION_MONITOR)
             }
         }
     }
@@ -3532,7 +3562,7 @@ class RadarForegroundService : Service() {
         locationController = LocationTrackingController(
             context = this,
             scope = serviceScope,
-            onLocationSample = { loc -> handleLocationUpdate(loc) },
+            onLocationSample = { loc -> handlePhoneGnssLocationSample(loc) },
             speedEnricher = speedEnricher
         )
         pollingCoordinator = BackgroundPollingCoordinator(
@@ -3768,7 +3798,11 @@ class RadarForegroundService : Service() {
             onEvaluateStandaloneLockoutCue = { evaluateAndPublishStandaloneLockoutCue() },
             onR8SpeedTelemetry = { r8Speed, r8Limit -> handleR8SpeedTelemetry(r8Speed, r8Limit) },
             onR8AltitudeTelemetry = { r8AltitudeMeters ->
-                telemetryGaugeTracker.onDetectorAltitudeSample(r8AltitudeMeters)
+                telemetryGaugeTracker.onDetectorAltitudeSample(
+                    altitudeMeters = r8AltitudeMeters,
+                    nowMs = System.currentTimeMillis(),
+                    nowElapsedMs = SystemClock.elapsedRealtime()
+                )
             },
             onEvaluateLiveMrcdCameraConfirmation = { alert, loc, speedMph ->
                 handleLiveMrcdCameraConfirmation(alert, loc, speedMph)
@@ -4050,7 +4084,10 @@ class RadarForegroundService : Service() {
                 } else if (prevSimActive) {
                     telemetryGaugeTracker.clearLiveMotionState()
                     com.example.state.TelemetryRenderDataHub.clearLiveGForceMotion()
-                    RadarAppState.updateTelemetryGaugeState(telemetryGaugeTracker.snapshot())
+                    RadarAppState.updateTelemetryGaugeState(
+                        telemetryGaugeTracker.snapshot(),
+                        publishCanonicalAltitude = true
+                    )
                     evaluateTelemetrySensorLifecycle()
                 }
                 prevSimActive = simActive
@@ -4066,7 +4103,10 @@ class RadarForegroundService : Service() {
                 } else if (prevReplayRunning) {
                     telemetryGaugeTracker.clearLiveMotionState()
                     com.example.state.TelemetryRenderDataHub.clearLiveGForceMotion()
-                    RadarAppState.updateTelemetryGaugeState(telemetryGaugeTracker.snapshot())
+                    RadarAppState.updateTelemetryGaugeState(
+                        telemetryGaugeTracker.snapshot(),
+                        publishCanonicalAltitude = true
+                    )
                     evaluateTelemetrySensorLifecycle()
                 }
                 prevReplayRunning = replayRunning
@@ -4218,6 +4258,7 @@ class RadarForegroundService : Service() {
                 val receivedAtMs = System.currentTimeMillis()
                 if (sample == null) {
                     lastHealthyCarHardwareLocAtMs = 0L
+                    vehicleLocationSyncCoordinator.onSourceDetached(VehicleLocationSource.CAR_HARDWARE)
                     carLocSolidLockStreak = GpsSignalLossMonitor.updateSolidLockSourceStreak(
                         previous = carLocSolidLockStreak,
                         isSolidNow = false,
@@ -4341,7 +4382,7 @@ class RadarForegroundService : Service() {
                     provider = CAR_HARDWARE_LOCATION_PROVIDER
                     accuracy = normalizedCarAccuracy
                 }
-                handleLocationUpdate(promotedLoc, fromSimulation = false)
+                handleCarHardwareLocationSample(promotedLoc)
             }
         }
         serviceScope.launch {
@@ -4803,14 +4844,37 @@ class RadarForegroundService : Service() {
         }
         var didSeedBarometer = false
         if (seededPinAltMeters != null) {
+            // The pin altitude was range-validated above. If the tracker refuses the seed because
+            // an active fused lock already exists, that existing lock is equally authoritative.
             hasAltitudeAccuracyLock = true
-            lastAltitudeFeet = (seededPinAltMeters * 3.2808399).roundToInt()
             didSeedBarometer = telemetryGaugeTracker.seedBarometerAltitudeFromParkedPin(
                 altitudeMeters = seededPinAltMeters,
-                nowMs = nowMs
+                nowMs = nowMs,
+                nowElapsedMs = SystemClock.elapsedRealtime()
             )
-            RadarAppState.updateCanonicalAltitudeMsl(seededPinAltMeters)
-            publishFreeDriveLocationInfo(nowMs)
+            // If an active GNSS/barometer lock already exists the seed is deliberately refused;
+            // display that authoritative fused altitude rather than overwriting shared state with
+            // the stale parked-pin value.
+            val authoritativeSeededMeters = telemetryGaugeTracker.snapshot()
+                .takeIf { it.isAltitudeLocked }
+                ?.currentAltitudeMeters
+                ?.takeIf { it.isFinite() }
+            if (authoritativeSeededMeters != null) {
+                hasAltitudeAccuracyLock = true
+                if (!didSeedBarometer) {
+                    // A refused seed means the tracker already holds the authoritative fused lock.
+                    // Re-publish that tracker-owned value because cold-start suppression may have
+                    // cleared canonical altitude immediately before entering parked-pin mode.
+                    RadarAppState.updateTelemetryGaugeState(
+                        telemetryGaugeTracker.snapshot(),
+                        publishCanonicalAltitude = true
+                    )
+                }
+                lastAltitudeFeet = (authoritativeSeededMeters * 3.2808399).roundToInt()
+                publishFreeDriveLocationInfo(nowMs)
+            } else {
+                suppressColdStartHudAltitude(nowMs)
+            }
             evaluateTelemetrySensorLifecycle(nowMs)
         } else {
             suppressColdStartHudAltitude(nowMs)
@@ -5835,44 +5899,37 @@ class RadarForegroundService : Service() {
             SelfModeDriveReplayEngine.isRunning.value ||
             SelfModeDriveReplayEngine.isSyntheticReplayActive()
 
-    private fun isHealthyCarHardwareLocationActive(
-        nowMs: Long = System.currentTimeMillis()
-    ): Boolean {
-        val sample = RadarAppState.carHardwareLocationSample.value
-        if (sample == null) {
-            lastHealthyCarHardwareLocAtMs = 0L
-            return false
-        }
-        val loc = sample.location
-        if (!loc.latitude.isFinite() || !loc.longitude.isFinite() ||
-            (loc.latitude == 0.0 && loc.longitude == 0.0)
-        ) {
-            lastHealthyCarHardwareLocAtMs = 0L
-            return false
-        }
-        if (loc.hasAccuracy() && !loc.accuracy.isFinite()) {
-            lastHealthyCarHardwareLocAtMs = 0L
-            return false
-        }
-        val normalizedCarAccuracy = normalizeCarLocAccuracyMeters(
-            hasAccuracy = loc.hasAccuracy(),
-            accuracyMeters = if (loc.hasAccuracy()) loc.accuracy else null
+    private fun handlePhoneGnssLocationSample(location: Location) {
+        val decision = vehicleLocationSyncCoordinator.ingest(
+            source = VehicleLocationSource.PHONE_GNSS,
+            location = location,
+            nowElapsedMs = SystemClock.elapsedRealtime(),
+            nowWallMs = System.currentTimeMillis()
         )
-        val active = shouldSuppressPhoneGnssForActiveCarLoc(
-            lastHealthyCarLocAtMs = lastHealthyCarHardwareLocAtMs,
-            nowMs = nowMs,
-            carLocAccuracyMeters = normalizedCarAccuracy,
-            carLocHasAccuracy = true,
-            freshnessWindowMs = CAR_LOC_EXCLUSIVE_FRESHNESS_MS
-        )
-        if (!active && lastHealthyCarHardwareLocAtMs > 0L) {
-            lastHealthyCarHardwareLocAtMs = 0L
+        // Cold-start parked-pin exit historically evaluates every real phone satellite fix even
+        // while CAR_LOC is preferred. Preserve that safety-critical side channel only while the
+        // pin-hold gate is active; normal driving remains exclusively serialized to one source.
+        val coldStartSideChannel = decision.accepted && deadReckoningEngine.isColdStartParkedPinActive()
+        if (decision.shouldForward || coldStartSideChannel) {
+            handleLocationUpdate(location, fromSimulation = false)
         }
-        return active
+    }
+
+    private fun handleCarHardwareLocationSample(location: Location) {
+        val decision = vehicleLocationSyncCoordinator.ingest(
+            source = VehicleLocationSource.CAR_HARDWARE,
+            location = location,
+            nowElapsedMs = SystemClock.elapsedRealtime(),
+            nowWallMs = System.currentTimeMillis()
+        )
+        if (decision.shouldForward) {
+            handleLocationUpdate(location, fromSimulation = false)
+        }
     }
 
     private fun handleLocationUpdate(location: Location, fromSimulation: Boolean = false) {
         val nowMs = System.currentTimeMillis()
+        val nowElapsedMs = SystemClock.elapsedRealtime()
         val isCarHardwareLoc = !fromSimulation && location.provider == CAR_HARDWARE_LOCATION_PROVIDER
         if (!fromSimulation && !isCarHardwareLoc && !isSimulationIsolationActive()) {
             // Advance phoneGnssSolidLockStreak ONLY on true satellite GPS_PROVIDER fixes (never
@@ -5920,13 +5977,6 @@ class RadarForegroundService : Service() {
                 hasRealPhoneSatelliteSkyLock = hasSkyLock
             )
             maybeReleaseGarageMuteForPerSourceSolidLock(nowMs)
-        }
-        if (!fromSimulation &&
-            !isCarHardwareLoc &&
-            !deadReckoningEngine.isColdStartParkedPinActive() &&
-            isHealthyCarHardwareLocationActive(nowMs)
-        ) {
-            return
         }
         val enrichedLocation = enrichLocationSpeed(location).apply {
             if (isCarHardwareLoc && (!hasAccuracy() || !accuracy.isFinite() || accuracy <= 0f)) {
@@ -6342,34 +6392,16 @@ class RadarForegroundService : Service() {
                 hasAccuracy = enrichedLocation.hasAccuracy(),
                 accuracyMeters = if (enrichedLocation.hasAccuracy()) enrichedLocation.accuracy else Float.MAX_VALUE,
                 nowMs = nowMs,
+                nowElapsedMs = nowElapsedMs,
                 speedMph = speedMph
             )
-            val fusedMslMeters = gaugeSnapshot.takeIf { it.isAltitudeLocked }?.currentAltitudeMeters
-            val (resolvedAltFeet, nextAltLock) = if (fusedMslMeters != null && fusedMslMeters.isFinite()) {
-                (fusedMslMeters * 3.2808399).roundToInt() to true
-            } else {
-                resolveLockedAltitudeFeet(
-                    hasAltitude = mslAltitudeMeters != null,
-                    altitudeMeters = mslAltitudeMeters ?: Double.NaN,
-                    hasAccuracy = enrichedLocation.hasAccuracy(),
-                    accuracyMeters = enrichedLocation.accuracy,
-                    hasEverLocked = hasAltitudeAccuracyLock,
-                    previousAltitudeFeet = lastAltitudeFeet,
-                    suppressForColdStart = deadReckoningEngine.isColdStartParkedPinActive() && !allowColdStartBaroAltitude
-                )
+            if (gaugeSnapshot.isAltitudeLocked && gaugeSnapshot.currentAltitudeMeters?.isFinite() == true) {
+                hasAltitudeAccuracyLock = true
             }
-            hasAltitudeAccuracyLock = nextAltLock
-            val canonicalMeters = if (nextAltLock) {
-                fusedMslMeters ?: resolvedAltFeet?.let { it / 3.2808399 }
-            } else {
-                null
-            }
-            RadarAppState.updateCanonicalAltitudeMsl(canonicalMeters)
-            val nextAltFeet = if (nextAltLock) resolvedAltFeet else null
-            if (nextAltFeet != lastAltitudeFeet) {
-                lastAltitudeFeet = nextAltFeet
-                publishFreeDriveLocationInfo(nowMs)
-            }
+            // Canonical altitude and Free-Drive altitude text are published exclusively by the
+            // TelemetryGaugeTracker state callback above. Do not derive a parallel raw-GPS fallback
+            // here: doing so bypasses spike filtering/hysteresis and lets phone and Auto observers
+            // consume two different altitude series during simultaneous rendering.
         }
         evaluateTelemetrySensorLifecycle(nowMs)
 
@@ -11997,6 +12029,7 @@ class RadarForegroundService : Service() {
             vehicleProfileMonitor.stop()
         }
         runCatching { carConnection?.type?.removeObserver(carConnectionObserver) }
+        RadarAppState.onCarDisconnected(CarConnectionOwner.CAR_CONNECTION_MONITOR)
         carConnection = null
         commandCollectorJob?.cancel()
         commandCollectorJob = null

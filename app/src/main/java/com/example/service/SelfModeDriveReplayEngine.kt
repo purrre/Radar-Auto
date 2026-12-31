@@ -543,7 +543,8 @@ object SelfModeDriveReplayEngine {
                 isAltitudeLocked = !isGpsDropout,
                 sensorsActive = true,
                 isSessionIdle = false
-            )
+            ),
+            publishCanonicalAltitude = true
         )
 
         // 2. Handle Transverse GPS Dropout fault state vs. nominal GNSS
@@ -1103,7 +1104,8 @@ object SelfModeDriveReplayEngine {
                 // Strict Ephemeral Safeguard: keep persistent Trip 1 and Trip 2 buckets frozen
                 trip1Bucket = currentGauge.trip1Bucket,
                 trip2Bucket = currentGauge.trip2Bucket
-            )
+            ),
+            publishCanonicalAltitude = true
         )
     }
 

@@ -27,25 +27,42 @@ internal data class LocationCadence(
 )
 
 internal class LocationSpeedEnricher {
-    private var lastSpeedSampleLocation: Location? = null
+    private val lastSpeedSampleLocationByProvider = mutableMapOf<String, Location>()
 
+    @Synchronized
     fun enrich(incoming: Location, suppressSpeedDerivation: Boolean = false): Location {
         val copy = Location(incoming)
         if (suppressSpeedDerivation) {
             return copy
         }
-        val prev = lastSpeedSampleLocation
-        if (prev == null || incoming.time < prev.time) {
-            lastSpeedSampleLocation = Location(incoming)
+        // Phone FLP, GPS/network fallback, and Android Auto car-hardware fixes may interleave while
+        // ownership is transitioning. Keep derivation state keyed by physical provider so positions
+        // and timestamps from two different GNSS paths are never subtracted from one another.
+        val providerKey = incoming.provider ?: "unknown"
+        val prev = lastSpeedSampleLocationByProvider[providerKey]
+        val prevElapsedNanos = prev?.elapsedRealtimeNanos?.takeIf { it > 0L }
+        val incomingElapsedNanos = incoming.elapsedRealtimeNanos.takeIf { it > 0L }
+        val useMonotonicDelta = prevElapsedNanos != null && incomingElapsedNanos != null
+        val isOutOfOrder = if (useMonotonicDelta) {
+            incomingElapsedNanos!! < prevElapsedNanos!!
+        } else {
+            prev != null && incoming.time < prev.time
+        }
+        if (prev == null || isOutOfOrder) {
+            lastSpeedSampleLocationByProvider[providerKey] = Location(incoming)
             return copy
         }
-        val dtSec = (incoming.time - prev.time) / 1000.0
+        val dtSec = if (useMonotonicDelta) {
+            (incomingElapsedNanos!! - prevElapsedNanos!!) / 1_000_000_000.0
+        } else {
+            (incoming.time - prev.time) / 1000.0
+        }
         if (copy.hasSpeed()) {
-            lastSpeedSampleLocation = Location(incoming)
+            lastSpeedSampleLocationByProvider[providerKey] = Location(incoming)
             return copy
         }
         if (dtSec >= 0.5) {
-            lastSpeedSampleLocation = Location(incoming)
+            lastSpeedSampleLocationByProvider[providerKey] = Location(incoming)
             val accuracyOk = !incoming.hasAccuracy() || incoming.accuracy <= 45f
             if (dtSec <= 10.0 && accuracyOk) {
                 val distMeters = prev.distanceTo(incoming)
@@ -58,8 +75,9 @@ internal class LocationSpeedEnricher {
         return copy
     }
 
+    @Synchronized
     fun reset() {
-        lastSpeedSampleLocation = null
+        lastSpeedSampleLocationByProvider.clear()
     }
 }
 
@@ -229,6 +247,11 @@ internal class LocationTrackingController(
         val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, cadence.intervalMs)
             .setMinUpdateIntervalMillis(cadence.minUpdateIntervalMs)
             .build()
+
+        // Cadence changes reuse the same callback and should be replacements, but explicitly retire
+        // the prior request first so a host/GMS edge case can never leave two overlapping requests
+        // feeding the shared location pipeline at different cadences.
+        runCatching { fusedLocationClient.removeLocationUpdates(fusedLocationCallback) }
 
         return runCatching {
             if (fetchLastLocation && !coldStartParkedPinActive) {
