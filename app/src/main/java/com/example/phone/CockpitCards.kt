@@ -76,6 +76,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -90,12 +91,14 @@ import com.example.service.UniversalRoadFormatter
 import com.example.state.EvEfficiencyUnit
 import com.example.state.EvRangeAlertTier
 import com.example.state.EvTelemetryState
+import com.example.state.FullUiTheme
 import com.example.state.LaneDirection
 import com.example.state.LaneGuidanceOption
 import com.example.state.ManeuverDirection
 import com.example.state.MapViewTheme
 import com.example.state.NavSdkStatus
 import com.example.state.RadarAppState
+import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.RadarTheme
 import java.util.Locale
@@ -222,7 +225,65 @@ internal fun CockpitNextTurnPreviewCard(
 ) {
     val tc = RadarTheme.colors
     val liveSettings by RadarAppState.settings.collectAsStateWithLifecycle()
+    val banditModeEnabled by RadarAppState.banditModeEnabled.collectAsStateWithLifecycle()
+    val fullUiTheme = if (!banditModeEnabled) liveSettings.fullUiTheme else FullUiTheme.OG
     val isSatelliteHalo = liveSettings.mapViewTheme == MapViewTheme.SATELLITE
+    val thumbnailSize = when (fullUiTheme) {
+        FullUiTheme.OG -> IntersectionThumbnailRenderer.PRIMARY_THUMBNAIL_SIZE_DP.dp
+        FullUiTheme.WAZE_STYLE -> 74.dp
+        FullUiTheme.GOOGLE_MAPS_STYLE -> 92.dp
+        FullUiTheme.APPLE_MAPS_STYLE -> 68.dp
+        FullUiTheme.SIGNATURE -> 78.dp
+    }
+    val thumbnailCornerRadius = when (fullUiTheme) {
+        FullUiTheme.OG -> 14.dp
+        FullUiTheme.WAZE_STYLE -> 24.dp
+        FullUiTheme.GOOGLE_MAPS_STYLE -> 16.dp
+        FullUiTheme.APPLE_MAPS_STYLE -> 20.dp
+        FullUiTheme.SIGNATURE -> 6.dp
+    }
+    val cardContentPadding = when (fullUiTheme) {
+        FullUiTheme.OG -> 12.dp
+        FullUiTheme.WAZE_STYLE -> 10.dp
+        FullUiTheme.GOOGLE_MAPS_STYLE -> 16.dp
+        FullUiTheme.APPLE_MAPS_STYLE -> 18.dp
+        FullUiTheme.SIGNATURE -> 13.dp
+    }
+    val maneuverBadgeSize = when (fullUiTheme) {
+        FullUiTheme.OG -> 28.dp
+        FullUiTheme.WAZE_STYLE -> 34.dp
+        FullUiTheme.GOOGLE_MAPS_STYLE -> 32.dp
+        FullUiTheme.APPLE_MAPS_STYLE -> 27.dp
+        FullUiTheme.SIGNATURE -> 30.dp
+    }
+    val maneuverBadgeCornerRadius = when (fullUiTheme) {
+        FullUiTheme.OG -> 8.dp
+        FullUiTheme.WAZE_STYLE -> 17.dp
+        FullUiTheme.GOOGLE_MAPS_STYLE -> 12.dp
+        FullUiTheme.APPLE_MAPS_STYLE -> 14.dp
+        FullUiTheme.SIGNATURE -> 5.dp
+    }
+    val maneuverIconSize = when (fullUiTheme) {
+        FullUiTheme.OG -> 18.dp
+        FullUiTheme.WAZE_STYLE -> 22.dp
+        FullUiTheme.GOOGLE_MAPS_STYLE -> 21.dp
+        FullUiTheme.APPLE_MAPS_STYLE -> 17.dp
+        FullUiTheme.SIGNATURE -> 19.dp
+    }
+    val distanceFontFamily = when (fullUiTheme) {
+        FullUiTheme.OG -> MonoFontFamily
+        FullUiTheme.WAZE_STYLE -> DisplayFontFamily
+        FullUiTheme.GOOGLE_MAPS_STYLE -> FontFamily.SansSerif
+        FullUiTheme.APPLE_MAPS_STYLE -> FontFamily.SansSerif
+        FullUiTheme.SIGNATURE -> MonoFontFamily
+    }
+    val distanceFontSize = when (fullUiTheme) {
+        FullUiTheme.OG -> 20.sp
+        FullUiTheme.WAZE_STYLE -> 22.sp
+        FullUiTheme.GOOGLE_MAPS_STYLE -> 24.sp
+        FullUiTheme.APPLE_MAPS_STYLE -> 19.sp
+        FullUiTheme.SIGNATURE -> 21.sp
+    }
     val distanceText = remember(primaryDistanceMeters, useMetricUnits) {
         formatCockpitTurnDistance(primaryDistanceMeters, useMetricUnits)
     }
@@ -315,8 +376,8 @@ internal fun CockpitNextTurnPreviewCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(cardContentPadding),
+            verticalArrangement = Arrangement.spacedBy(if (fullUiTheme == FullUiTheme.APPLE_MAPS_STYLE) 13.dp else 10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -327,8 +388,8 @@ internal fun CockpitNextTurnPreviewCard(
                 CockpitIntersectionThumbnailBox(
                     bitmap = primaryThumbnailBitmap,
                     direction = primaryDirection,
-                    size = IntersectionThumbnailRenderer.PRIMARY_THUMBNAIL_SIZE_DP.dp,
-                    cornerRadius = 14.dp,
+                    size = thumbnailSize,
+                    cornerRadius = thumbnailCornerRadius,
                     contentDescription = "Upcoming turn intersection preview: $primaryTargetText",
                     testTag = "cockpit_next_turn_primary_thumbnail"
                 )
@@ -343,10 +404,10 @@ internal fun CockpitNextTurnPreviewCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = tc.accent.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(maneuverBadgeCornerRadius),
+                            color = tc.accent.copy(alpha = if (fullUiTheme == FullUiTheme.APPLE_MAPS_STYLE) 0.10f else 0.16f),
                             border = BorderStroke(1.dp, tc.accent.copy(alpha = 0.5f)),
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(maneuverBadgeSize)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
@@ -354,7 +415,7 @@ internal fun CockpitNextTurnPreviewCard(
                                     contentDescription = primaryDirection.shortLabel,
                                     tint = tc.accent,
                                     modifier = Modifier
-                                        .size(18.dp)
+                                        .size(maneuverIconSize)
                                         .testTag("cockpit_next_turn_maneuver_icon")
                                 )
                             }
@@ -362,9 +423,9 @@ internal fun CockpitNextTurnPreviewCard(
 
                         Text(
                             text = distanceText,
-                            fontFamily = MonoFontFamily,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 20.sp,
+                            fontFamily = distanceFontFamily,
+                            fontWeight = if (fullUiTheme == FullUiTheme.APPLE_MAPS_STYLE) FontWeight.Bold else FontWeight.ExtraBold,
+                            fontSize = distanceFontSize,
                             style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
                             color = tc.accent,
                             maxLines = 1,

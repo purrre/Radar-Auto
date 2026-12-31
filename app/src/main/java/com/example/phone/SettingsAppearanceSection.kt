@@ -685,51 +685,135 @@ private fun FullUiThemePreview(theme: FullUiTheme) {
     val tokens = remember(theme, isDark) {
         FullUiThemeCatalog.tokens(theme, isDark)
     }
+    val layout = remember(theme) {
+        com.example.theme.FullUiLayoutCatalog.spec(theme)
+    }
     Canvas(
         modifier = Modifier
             .width(64.dp)
             .height(44.dp)
     ) {
-        val corner = CornerRadius(10.dp.toPx(), 10.dp.toPx())
         drawRoundRect(
             color = Color(tokens.canvasArgb),
             size = Size(size.width, size.height),
-            cornerRadius = corner
+            cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx())
         )
-        // Floating card/chrome block.
-        drawRoundRect(
-            color = Color(tokens.cardArgb),
-            topLeft = Offset(size.width * 0.07f, size.height * 0.11f),
-            size = Size(size.width * 0.38f, size.height * 0.34f),
-            cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
-        )
-        drawRoundRect(
-            color = Color(tokens.accentContainerArgb),
-            topLeft = Offset(size.width * 0.11f, size.height * 0.19f),
-            size = Size(size.width * 0.20f, size.height * 0.07f),
-            cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
-        )
-        // Bold navigation ribbon with its casing, the most recognizable map cue.
-        val routeStart = Offset(size.width * 0.08f, size.height * 0.82f)
-        val routeEnd = Offset(size.width * 0.92f, size.height * 0.53f)
+
+        val cardRadius = tokens.cardCornerRadiusDp.dp.toPx().coerceAtMost(size.height * 0.24f)
+        when (layout.phoneCockpitLayout) {
+            com.example.theme.FullUiPhoneCockpitLayout.LEGACY -> {
+                drawRoundRect(
+                    color = Color(tokens.cardArgb),
+                    topLeft = Offset(size.width * 0.07f, size.height * 0.11f),
+                    size = Size(size.width * 0.38f, size.height * 0.34f),
+                    cornerRadius = CornerRadius(cardRadius, cardRadius)
+                )
+                drawCircle(
+                    color = Color(tokens.accentArgb),
+                    radius = size.height * 0.085f,
+                    center = Offset(size.width * 0.83f, size.height * 0.25f)
+                )
+            }
+            com.example.theme.FullUiPhoneCockpitLayout.HAZARD_FEED -> {
+                drawRoundRect(
+                    color = Color(tokens.cardArgb),
+                    topLeft = Offset(size.width * 0.05f, size.height * 0.08f),
+                    size = Size(size.width * 0.48f, size.height * 0.30f),
+                    cornerRadius = CornerRadius(cardRadius, cardRadius)
+                )
+                drawCircle(
+                    color = Color(tokens.accentContainerArgb),
+                    radius = size.height * 0.13f,
+                    center = Offset(size.width * 0.78f, size.height * 0.25f)
+                )
+                drawCircle(
+                    color = Color(tokens.accentArgb),
+                    radius = size.height * 0.075f,
+                    center = Offset(size.width * 0.89f, size.height * 0.67f)
+                )
+            }
+            com.example.theme.FullUiPhoneCockpitLayout.NAVIGATION_CARDS -> {
+                drawRoundRect(
+                    color = Color(tokens.cardArgb),
+                    topLeft = Offset(size.width * 0.08f, size.height * 0.08f),
+                    size = Size(size.width * 0.84f, size.height * 0.27f),
+                    cornerRadius = CornerRadius(cardRadius, cardRadius)
+                )
+                drawRoundRect(
+                    color = Color(tokens.accentContainerArgb),
+                    topLeft = Offset(size.width * 0.15f, size.height * 0.17f),
+                    size = Size(size.width * 0.28f, size.height * 0.07f),
+                    cornerRadius = CornerRadius(cardRadius, cardRadius)
+                )
+                drawCircle(
+                    color = Color(tokens.cardElevatedArgb),
+                    radius = size.height * 0.105f,
+                    center = Offset(size.width * 0.84f, size.height * 0.65f)
+                )
+                drawCircle(
+                    color = Color(tokens.accentArgb),
+                    radius = size.height * 0.055f,
+                    center = Offset(size.width * 0.84f, size.height * 0.65f)
+                )
+            }
+            com.example.theme.FullUiPhoneCockpitLayout.MINIMAL_GLANCE -> {
+                drawRoundRect(
+                    color = Color(tokens.hudSurfaceArgb),
+                    topLeft = Offset(size.width * 0.20f, size.height * 0.10f),
+                    size = Size(size.width * 0.60f, size.height * 0.21f),
+                    cornerRadius = CornerRadius(cardRadius, cardRadius)
+                )
+                drawRoundRect(
+                    color = Color(tokens.cardArgb),
+                    topLeft = Offset(size.width * 0.28f, size.height * 0.40f),
+                    size = Size(size.width * 0.28f, size.height * 0.10f),
+                    cornerRadius = CornerRadius(cardRadius, cardRadius)
+                )
+                drawCircle(
+                    color = Color(tokens.accentArgb),
+                    radius = size.height * 0.045f,
+                    center = Offset(size.width * 0.82f, size.height * 0.72f)
+                )
+            }
+            com.example.theme.FullUiPhoneCockpitLayout.COMMAND_DECK -> {
+                drawRoundRect(
+                    color = Color(tokens.cardArgb),
+                    topLeft = Offset(size.width * 0.05f, size.height * 0.08f),
+                    size = Size(size.width * 0.12f, size.height * 0.66f),
+                    cornerRadius = CornerRadius(cardRadius * 0.45f, cardRadius * 0.45f)
+                )
+                drawRoundRect(
+                    color = Color(tokens.cardElevatedArgb),
+                    topLeft = Offset(size.width * 0.23f, size.height * 0.12f),
+                    size = Size(size.width * 0.62f, size.height * 0.24f),
+                    cornerRadius = CornerRadius(cardRadius * 0.45f, cardRadius * 0.45f)
+                )
+                drawRoundRect(
+                    color = Color(tokens.accentContainerArgb),
+                    topLeft = Offset(size.width * 0.27f, size.height * 0.44f),
+                    size = Size(size.width * 0.32f, size.height * 0.08f),
+                    cornerRadius = CornerRadius(cardRadius * 0.35f, cardRadius * 0.35f)
+                )
+            }
+        }
+
+        // Theme-specific route ribbon: width and cap are structural, not merely color.
+        val routeStart = Offset(size.width * 0.08f, size.height * 0.84f)
+        val routeEnd = Offset(size.width * 0.92f, size.height * 0.54f)
+        val cap = if (layout.routeUsesButtCap) StrokeCap.Butt else StrokeCap.Round
         drawLine(
             color = Color(tokens.routeCasingArgb),
             start = routeStart,
             end = routeEnd,
-            strokeWidth = size.height * 0.19f,
-            cap = StrokeCap.Round
+            strokeWidth = size.height * 0.18f * layout.routeCasingWidthScale,
+            cap = cap
         )
         drawLine(
             color = Color(tokens.routePrimaryArgb),
             start = routeStart,
             end = routeEnd,
-            strokeWidth = size.height * 0.11f,
-            cap = StrokeCap.Round
-        )
-        drawCircle(
-            color = Color(tokens.accentArgb),
-            radius = size.height * 0.085f,
-            center = Offset(size.width * 0.83f, size.height * 0.25f)
+            strokeWidth = size.height * 0.105f * layout.routeWidthScale,
+            cap = cap
         )
     }
 }

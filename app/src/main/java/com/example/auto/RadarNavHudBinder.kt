@@ -71,6 +71,8 @@ import com.example.state.UnidenConnectionState
 import com.example.state.UpcomingHotspotAlert
 import com.example.state.ViewportBoundsPx
 import com.example.state.buildAaActiveVehicleKey
+import com.example.theme.FullUiAutoHudLayout
+import com.example.theme.FullUiLayoutSpec
 import com.example.state.resolveBandForFrequencyMhz
 import com.example.voice.VoiceListeningState
 import kotlinx.coroutines.CoroutineScope
@@ -1562,6 +1564,131 @@ internal class RadarNavHudBinder(
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var topRowGapSpacerView: View? = null
+    private var lastSyncedFullUiAutoHudLayout: com.example.theme.FullUiAutoHudLayout? = null
+
+    private fun activeFullUiLayoutSpec(): com.example.theme.FullUiLayoutSpec {
+        val fullUiTheme = com.example.state.RadarAppState.settings.value.fullUiTheme
+        val effectiveTheme = if (!com.example.state.RadarAppState.banditModeEnabled.value && fullUiTheme != com.example.state.FullUiTheme.OG) {
+            fullUiTheme
+        } else {
+            com.example.state.FullUiTheme.OG
+        }
+        return com.example.theme.FullUiLayoutCatalog.spec(effectiveTheme)
+    }
+
+    private fun scaledWidthPx(baseWidthPx: Int, scale: Float): Int {
+        if (baseWidthPx <= 0) return baseWidthPx
+        return (baseWidthPx * scale).roundToInt().coerceAtLeast(1)
+    }
+
+    internal fun syncFullUiLayoutStructure() {
+        val spec = activeFullUiLayoutSpec()
+        val layoutChanged = lastSyncedFullUiAutoHudLayout != spec.autoHudLayout
+        val desiredTickerTypeface = com.example.theme.FullUiTypefaceCatalog.typeface(
+            spec.theme,
+            com.example.theme.FullUiTypefaceRole.PRIMARY
+        )
+        screen.compactBottomTickerText?.let { ticker ->
+            if (ticker.typeface !== desiredTickerTypeface) {
+                ticker.typeface = desiredTickerTypeface
+            }
+        }
+        screen.riskCircleBadgeView?.applyFullUiTypefaces(spec.theme)
+        screen.trafficStatusBoxView?.applyFullUiTypefaces(spec.theme)
+        syncSessionPanelParentingAndLayoutParams(forceThemeGeometry = layoutChanged)
+        syncBottomHudRowStructure(spec, forceThemeGeometry = layoutChanged)
+        lastSyncedFullUiAutoHudLayout = spec.autoHudLayout
+    }
+
+    private fun syncBottomHudRowStructure(
+        spec: FullUiLayoutSpec,
+        forceThemeGeometry: Boolean = false
+    ) {
+        val row = screen.bottomHudBarRow ?: return
+        val controls = screen.bottomLeftContainer ?: return
+        val ticker = screen.compactBottomTickerSlot ?: return
+        val gauge = screen.hudContainer ?: return
+
+        val themedOrder: List<View> = when (spec.autoHudLayout.bottomOrder) {
+            FullUiAutoHudLayout.LEGACY.bottomOrder -> listOf(controls, ticker, gauge)
+            FullUiAutoHudLayout.WAZE_DRIVE.bottomOrder -> listOf(gauge, ticker, controls)
+            FullUiAutoHudLayout.GOOGLE_NAV.bottomOrder -> listOf(controls, gauge, ticker)
+            FullUiAutoHudLayout.APPLE_MINIMAL.bottomOrder -> listOf(ticker, controls, gauge)
+            FullUiAutoHudLayout.SIGNATURE_COMMAND.bottomOrder -> listOf(gauge, controls, ticker)
+            else -> listOf(controls, ticker, gauge)
+        }
+        val desiredOrder = if (RadarAppState.playCompliantAaLayoutEnabled.value) {
+            listOf(controls, ticker, gauge)
+        } else {
+            themedOrder
+        }
+        val orderMatches = row.childCount == desiredOrder.size &&
+            desiredOrder.withIndex().all { (idx, child) -> row.getChildAt(idx) === child }
+        if (!forceThemeGeometry && orderMatches) return
+
+        val density = screen.viewportMetrics.surfaceDensity.coerceAtLeast(1f)
+        val tickerWeight = when (spec.autoHudLayout) {
+            FullUiAutoHudLayout.LEGACY -> 1.0f
+            FullUiAutoHudLayout.WAZE_DRIVE -> 0.78f
+            FullUiAutoHudLayout.GOOGLE_NAV -> 0.68f
+            FullUiAutoHudLayout.APPLE_MINIMAL -> 1.15f
+            FullUiAutoHudLayout.SIGNATURE_COMMAND -> 0.72f
+        }
+        val gapPx = ((when (spec.autoHudLayout) {
+            FullUiAutoHudLayout.LEGACY -> 8f
+            FullUiAutoHudLayout.WAZE_DRIVE -> 8f
+            FullUiAutoHudLayout.GOOGLE_NAV -> 10f
+            FullUiAutoHudLayout.APPLE_MINIMAL -> 12f
+            FullUiAutoHudLayout.SIGNATURE_COMMAND -> 6f
+        }) * density).roundToInt()
+
+        fun copyWrapLp(view: View): LinearLayout.LayoutParams {
+            val cur = view.layoutParams as? LinearLayout.LayoutParams
+            return LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                0f
+            ).apply {
+                gravity = Gravity.BOTTOM
+                setMargins(
+                    cur?.leftMargin ?: 0,
+                    cur?.topMargin ?: 0,
+                    cur?.rightMargin ?: 0,
+                    cur?.bottomMargin ?: 0
+                )
+            }
+        }
+
+        val controlsLp = copyWrapLp(controls)
+        val gaugeLp = copyWrapLp(gauge)
+        val tickerLp = LinearLayout.LayoutParams(
+            0,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            tickerWeight
+        ).apply {
+            gravity = Gravity.BOTTOM
+            marginStart = gapPx
+            marginEnd = gapPx
+        }
+
+        row.removeAllViews()
+        desiredOrder.forEach { child ->
+            val lp = when (child) {
+                controls -> controlsLp
+                ticker -> tickerLp
+                else -> gaugeLp
+            }
+            row.addView(child, lp)
+        }
+        row.requestLayout()
+        syncPlayCompliantBottomLeftClearance(
+            playCompliantModeEnabled = RadarAppState.playCompliantAaLayoutEnabled.value,
+            isActiveNavigation = RadarAppState.activeDestination.value != null
+        )
+        ensureBottomHudLayoutSyncedForHitTest(allowImmediateSync = false)
+    }
+
     private val voiceStatusHudController = VoiceStatusHudController(
         removeCallbacks = { runnable ->
             screen.hudVoiceText?.removeCallbacks(runnable)
@@ -1862,6 +1989,7 @@ internal class RadarNavHudBinder(
                 1.0f
             )
         )
+        topRowGapSpacerView = topRowGapSpacer
 
         val sessionPanel = DrivingSessionPanelView(carContext).apply {
             setCompactTopBarMode(true)
@@ -2202,6 +2330,7 @@ internal class RadarNavHudBinder(
         }
         screen.bottomHudBarRow = unifiedBottomRow
         persistentLayer.addView(unifiedBottomRow, buildBottomHudBarLayoutParams())
+        syncFullUiLayoutStructure()
         syncPlayCompliantBottomLeftClearance(
             playCompliantModeEnabled = RadarAppState.playCompliantAaLayoutEnabled.value,
             isActiveNavigation = RadarAppState.activeDestination.value != null
@@ -2602,62 +2731,97 @@ internal class RadarNavHudBinder(
      * - Inside `topMergedRow` at index 2 (after the `weight = 1.0f` `topRowGapSpacer`) with
      *   standard [buildTopRightSessionCardLayoutParams] otherwise.
      */
-    internal fun syncSessionPanelParentingAndLayoutParams() {
+    private fun syncTopMergedRowChildOrder(
+        sessionLeadsTopRow: Boolean,
+        forceThemeGeometry: Boolean = false
+    ) {
+        val row = screen.topMergedRowView ?: return
+        val turnStack = screen.topLeftTurnStackView ?: return
+        val sessionPanel = screen.drivingSessionPanelView ?: return
+        val spacer = topRowGapSpacerView ?: return
+
+        if (sessionPanel.parent !== row) {
+            (sessionPanel.parent as? ViewGroup)?.removeView(sessionPanel)
+        }
+        if (turnStack.parent !== row) {
+            (turnStack.parent as? ViewGroup)?.removeView(turnStack)
+        }
+        if (spacer.parent !== row) {
+            (spacer.parent as? ViewGroup)?.removeView(spacer)
+        }
+
+        val desiredOrder = if (sessionLeadsTopRow) {
+            listOf(sessionPanel, spacer, turnStack)
+        } else {
+            listOf(turnStack, spacer, sessionPanel)
+        }
+        val orderMatches = row.childCount == desiredOrder.size &&
+            desiredOrder.withIndex().all { (idx, child) -> row.getChildAt(idx) === child }
+        if (!forceThemeGeometry && orderMatches) return
+
+        val spacerLp = LinearLayout.LayoutParams(0, 1, 1.0f)
+        val turnLp = buildTopLeftTurnColumnLayoutParams()
+        val sessionLp = buildTopRightSessionCardLayoutParams()
+        row.removeAllViews()
+        desiredOrder.forEach { child ->
+            val lp = when (child) {
+                turnStack -> turnLp
+                sessionPanel -> sessionLp
+                else -> spacerLp
+            }
+            row.addView(child, lp)
+        }
+        row.requestLayout()
+    }
+
+    internal fun syncSessionPanelParentingAndLayoutParams(
+        forceThemeGeometry: Boolean = false
+    ) {
         val topBarStack = screen.topRightContainer ?: return
         val topMergedRow = screen.topMergedRowView ?: return
         val sessionPanel = screen.drivingSessionPanelView ?: return
         val metrics = screen.viewportMetrics
         val playCompliant = RadarAppState.playCompliantAaLayoutEnabled.value
         val density = metrics.surfaceDensity.coerceAtLeast(1f)
+        val layoutSpec = activeFullUiLayoutSpec()
+        val sessionLeadsTopRow = layoutSpec.autoHudLayout.sessionLeadsTopRow
         val tuckLeft = !playCompliant && metrics.useCompactLeftTuckedSession
         if (tuckLeft) {
+            val baseWidthPx = resolveLeftTuckedSessionWidthPx(
+                topRightSessionCardMaxWidthPx = metrics.topRightSessionCardMaxWidthPx,
+                topLeftTurnColumnMaxWidthPx = metrics.topLeftTurnColumnMaxWidthPx
+            )
             val desiredLp = LinearLayout.LayoutParams(
-                resolveLeftTuckedSessionWidthPx(
-                    topRightSessionCardMaxWidthPx = metrics.topRightSessionCardMaxWidthPx,
-                    topLeftTurnColumnMaxWidthPx = metrics.topLeftTurnColumnMaxWidthPx
-                ),
+                scaledWidthPx(baseWidthPx, layoutSpec.aaSessionWidthScale),
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply {
                 gravity = Gravity.START
                 topMargin = (6f * density).roundToInt()
             }
+            val rowIdx = topBarStack.indexOfChild(topMergedRow)
+            val desiredIdx = if (sessionLeadsTopRow) {
+                rowIdx.coerceAtLeast(0)
+            } else if (rowIdx >= 0) {
+                (rowIdx + 1).coerceAtMost(topBarStack.childCount)
+            } else {
+                topBarStack.childCount
+            }
             if (sessionPanel.parent !== topBarStack) {
                 (sessionPanel.parent as? ViewGroup)?.removeView(sessionPanel)
-                val rowIdx = topBarStack.indexOfChild(topMergedRow)
-                val insertIdx = if (rowIdx >= 0) {
-                    (rowIdx + 1).coerceAtMost(topBarStack.childCount)
-                } else {
-                    topBarStack.childCount
-                }
-                topBarStack.addView(sessionPanel, insertIdx, desiredLp)
+                topBarStack.addView(sessionPanel, desiredIdx.coerceAtMost(topBarStack.childCount), desiredLp)
             } else {
-                val curLp = sessionPanel.layoutParams as? LinearLayout.LayoutParams
-                if (curLp == null ||
-                    curLp.width != desiredLp.width ||
-                    curLp.height != desiredLp.height ||
-                    curLp.weight != desiredLp.weight ||
-                    curLp.gravity != desiredLp.gravity ||
-                    curLp.topMargin != desiredLp.topMargin ||
-                    curLp.leftMargin != desiredLp.leftMargin ||
-                    curLp.rightMargin != desiredLp.rightMargin ||
-                    curLp.bottomMargin != desiredLp.bottomMargin
-                ) {
-                    sessionPanel.layoutParams = desiredLp
-                }
-            }
-        } else {
-            val desiredLp = buildTopRightSessionCardLayoutParams()
-            if (sessionPanel.parent !== topMergedRow) {
-                (sessionPanel.parent as? ViewGroup)?.removeView(sessionPanel)
-                topMergedRow.addView(sessionPanel, minOf(2, topMergedRow.childCount), desiredLp)
-            } else {
-                val curIdx = topMergedRow.indexOfChild(sessionPanel)
-                if (curIdx != 2 && topMergedRow.childCount >= 3) {
-                    topMergedRow.removeView(sessionPanel)
-                    topMergedRow.addView(sessionPanel, minOf(2, topMergedRow.childCount), desiredLp)
+                val curIdx = topBarStack.indexOfChild(sessionPanel)
+                if (curIdx != desiredIdx && rowIdx >= 0) {
+                    topBarStack.removeView(sessionPanel)
+                    val adjustedIdx = if (!sessionLeadsTopRow) {
+                        (topBarStack.indexOfChild(topMergedRow) + 1).coerceAtMost(topBarStack.childCount)
+                    } else {
+                        topBarStack.indexOfChild(topMergedRow).coerceAtLeast(0)
+                    }
+                    topBarStack.addView(sessionPanel, adjustedIdx, desiredLp)
                 } else {
                     val curLp = sessionPanel.layoutParams as? LinearLayout.LayoutParams
-                    if (curLp == null ||
+                    if (forceThemeGeometry || curLp == null ||
                         curLp.width != desiredLp.width ||
                         curLp.height != desiredLp.height ||
                         curLp.weight != desiredLp.weight ||
@@ -2671,6 +2835,12 @@ internal class RadarNavHudBinder(
                     }
                 }
             }
+        } else {
+            val parentMismatch = sessionPanel.parent !== topMergedRow
+            syncTopMergedRowChildOrder(
+                sessionLeadsTopRow = sessionLeadsTopRow,
+                forceThemeGeometry = forceThemeGeometry || parentMismatch
+            )
         }
     }
 
@@ -4037,6 +4207,9 @@ internal class RadarNavHudBinder(
     internal fun buildBottomHudBarLayoutParams(): FrameLayout.LayoutParams {
         val metrics = screen.viewportMetrics
         val density = metrics.surfaceDensity.coerceAtLeast(1f)
+        val layoutSpec = activeFullUiLayoutSpec()
+        val sideInsetPx = (layoutSpec.aaSideInsetExtraDp * density).roundToInt()
+        val bottomInsetPx = (layoutSpec.aaBottomInsetExtraDp * density).roundToInt()
         val playCompliant = RadarAppState.playCompliantAaLayoutEnabled.value
         val bottomMarginPx = computeBottomSafeMarginPx(
             surfaceHeight = metrics.surfaceHeightPx,
@@ -4052,10 +4225,10 @@ internal class RadarNavHudBinder(
         ).apply {
             gravity = Gravity.BOTTOM
             setMargins(
-                metrics.bottomLeftMarginPx,
+                metrics.bottomLeftMarginPx + sideInsetPx,
                 0,
-                resolveEffectiveBottomRightMarginPx(metrics),
-                bottomMarginPx
+                resolveEffectiveBottomRightMarginPx(metrics) + sideInsetPx,
+                bottomMarginPx + bottomInsetPx
             )
         }
     }
@@ -4063,6 +4236,9 @@ internal class RadarNavHudBinder(
     internal fun buildTopRightStackLayoutParams(): FrameLayout.LayoutParams {
         val metrics = screen.viewportMetrics
         val density = metrics.surfaceDensity.coerceAtLeast(1f)
+        val layoutSpec = activeFullUiLayoutSpec()
+        val sideInsetPx = (layoutSpec.aaSideInsetExtraDp * density).roundToInt()
+        val topInsetPx = (layoutSpec.aaTopInsetExtraDp * density).roundToInt()
         val playCompliant = RadarAppState.playCompliantAaLayoutEnabled.value
         val leftMarginPx = metrics.topContainerLeftMarginPx
         // Single clean top margin (filters pre-settle Coolwalk header drop in custom full-screen mode)
@@ -4073,9 +4249,9 @@ internal class RadarNavHudBinder(
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             setMargins(
-                leftMarginPx,
-                topMarginPx,
-                metrics.topContainerRightMarginPx,
+                leftMarginPx + sideInsetPx,
+                topMarginPx + topInsetPx,
+                metrics.topContainerRightMarginPx + sideInsetPx,
                 (8f * density).roundToInt()
             )
         }
@@ -4130,10 +4306,11 @@ internal class RadarNavHudBinder(
         } else {
             0
         }
+        val scaledTargetWidth = scaledWidthPx(targetWidth, activeFullUiLayoutSpec().aaTurnWidthScale)
         return LinearLayout.LayoutParams(
-            targetWidth,
+            scaledTargetWidth,
             ViewGroup.LayoutParams.WRAP_CONTENT,
-            if (targetWidth == 0) 1.0f else 0f
+            if (scaledTargetWidth == 0) 1.0f else 0f
         ).apply {
             gravity = Gravity.TOP or Gravity.START
         }
@@ -4146,10 +4323,11 @@ internal class RadarNavHudBinder(
         } else {
             0
         }
+        val scaledTargetWidth = scaledWidthPx(targetWidth, activeFullUiLayoutSpec().aaSessionWidthScale)
         return LinearLayout.LayoutParams(
-            targetWidth,
+            scaledTargetWidth,
             ViewGroup.LayoutParams.WRAP_CONTENT,
-            if (targetWidth == 0) 1.0f else 0f
+            if (scaledTargetWidth == 0) 1.0f else 0f
         ).apply {
             gravity = Gravity.TOP or Gravity.END
         }
@@ -4220,6 +4398,7 @@ internal class RadarNavHudBinder(
             viewDensity = viewDensity,
             containerWidthPx = containerWidthPx
         )
+        val scaledDesiredWidth = scaledWidthPx(desiredWidth, activeFullUiLayoutSpec().aaAlertWidthScale)
         val baseTopMarginPx = resolveRightAlertStackTopMarginPx(metrics)
         val baseRightMarginPx = metrics.computeRightAlertRightMarginPx(
             actionRailLeftPx = activeRailLeft,
@@ -4231,7 +4410,7 @@ internal class RadarNavHudBinder(
         val clamped = computeClampedRightAlertStackMarginsPx(
             containerWidthPx = containerWidthPx,
             containerHeightPx = containerHeightPx,
-            cardWidthPx = desiredWidth,
+            cardWidthPx = scaledDesiredWidth,
             baseLeftMarginPx = metrics.topContainerLeftMarginPx,
             baseTopMarginPx = baseTopMarginPx,
             baseRightMarginPx = baseRightMarginPx,
@@ -4242,7 +4421,7 @@ internal class RadarNavHudBinder(
             visibleBoundsPx = resolveVisibleBoundsPx(metrics)
         )
         return FrameLayout.LayoutParams(
-            desiredWidth,
+            scaledDesiredWidth,
             ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply {
             gravity = Gravity.TOP or Gravity.END
@@ -6475,6 +6654,7 @@ internal class RadarNavHudBinder(
     }
 
     internal fun updateHudOverlay() {
+        syncFullUiLayoutStructure()
         val gaugeView = screen.hudGaugeView ?: return
         val sabreView = screen.hudSabreText ?: return
 

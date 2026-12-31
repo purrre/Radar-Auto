@@ -131,9 +131,9 @@ object FullUiThemeCatalog {
         hudSurfaceArgb = 0xF225313B.toInt(),
         hudInnerSurfaceArgb = 0xE6202B34.toInt(),
         hudStrokeArgb = 0xCC33CCFF.toInt(),
-        cardCornerRadiusDp = 18,
+        cardCornerRadiusDp = 22,
         cardBorderWidthDp = 1.4f,
-        controlCornerRadiusDp = 22,
+        controlCornerRadiusDp = 28,
         // Deep-charcoal Waze-like cartography: darken neutrals while preserving water/green separation.
         tileColorMatrixValues = floatArrayOf(
             0.70f, 0.08f, 0.04f, 0f, 7f,
@@ -202,9 +202,9 @@ object FullUiThemeCatalog {
         hudSurfaceArgb = 0xF22D2E31.toInt(),
         hudInnerSurfaceArgb = 0xE6202124.toInt(),
         hudStrokeArgb = 0xB48AB4F8.toInt(),
-        cardCornerRadiusDp = 20,
+        cardCornerRadiusDp = 16,
         cardBorderWidthDp = 1f,
-        controlCornerRadiusDp = 24,
+        controlCornerRadiusDp = 28,
         // Cool, crisp dark-map contrast without color inversion artifacts.
         tileColorMatrixValues = floatArrayOf(
             0.78f, 0.08f, 0.04f, 0f, 5f,
@@ -272,9 +272,9 @@ object FullUiThemeCatalog {
         hudSurfaceArgb = 0xE62C2C2E.toInt(),
         hudInnerSurfaceArgb = 0xD91C1C1E.toInt(),
         hudStrokeArgb = 0x993A3A3C.toInt(),
-        cardCornerRadiusDp = 17,
+        cardCornerRadiusDp = 20,
         cardBorderWidthDp = 0.8f,
-        controlCornerRadiusDp = 22,
+        controlCornerRadiusDp = 26,
         // Subtle neutral dark treatment; restrained contrast feels closer to Apple cartography.
         tileColorMatrixValues = floatArrayOf(
             0.82f, 0.07f, 0.04f, 0f, 6f,
@@ -342,9 +342,9 @@ object FullUiThemeCatalog {
         hudSurfaceArgb = 0xF2121B2E.toInt(),
         hudInnerSurfaceArgb = 0xE60D1424.toInt(),
         hudStrokeArgb = 0xC09D7CFF.toInt(),
-        cardCornerRadiusDp = 16,
+        cardCornerRadiusDp = 8,
         cardBorderWidthDp = 1.6f,
-        controlCornerRadiusDp = 20,
+        controlCornerRadiusDp = 12,
         // Aurora-night tile treatment: deep blue-violet neutrals with restrained land color.
         tileColorMatrixValues = floatArrayOf(
             0.70f, 0.07f, 0.10f, 0f, 5f,

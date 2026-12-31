@@ -780,7 +780,48 @@ class DrivingSessionPanelView(context: Context) : LinearLayout(context) {
         }
     }
 
+    private fun applyFullUiTypefaces(theme: com.example.state.FullUiTheme) {
+        val catalog = com.example.theme.FullUiTypefaceCatalog
+        headerTitleView.typeface = catalog.typeface(theme, com.example.theme.FullUiTypefaceRole.LABEL)
+        drivingModeBadgeView.typeface = catalog.typeface(theme, com.example.theme.FullUiTypefaceRole.TELEMETRY)
+        distanceView.typeface = catalog.typeface(theme, com.example.theme.FullUiTypefaceRole.TELEMETRY)
+        statusSummaryPillView.typeface = catalog.typeface(theme, com.example.theme.FullUiTypefaceRole.TELEMETRY)
+        ultraCompactSummaryView.typeface = statusSummaryPillView.typeface
+        freeDriveStreetView.typeface = catalog.typeface(theme, com.example.theme.FullUiTypefaceRole.EMPHASIS)
+        freeDriveCityStateView.typeface = catalog.typeface(theme, com.example.theme.FullUiTypefaceRole.PRIMARY)
+        freeDriveAltitudeView.typeface = catalog.typeface(theme, com.example.theme.FullUiTypefaceRole.TELEMETRY)
+        gpsLossBannerView.typeface = catalog.typeface(theme, com.example.theme.FullUiTypefaceRole.PRIMARY)
+        standaloneLockoutBannerView.typeface = catalog.typeface(theme, com.example.theme.FullUiTypefaceRole.TELEMETRY)
+        nowTravelingBarView.typeface = catalog.typeface(theme, com.example.theme.FullUiTypefaceRole.PRIMARY)
+        listOf(timeLabelView, avgLabelView, maxLabelView).forEach {
+            it.typeface = catalog.typeface(theme, com.example.theme.FullUiTypefaceRole.LABEL)
+        }
+        listOf(timeValueView, avgValueView, maxValueView).forEach {
+            it.typeface = catalog.typeface(theme, com.example.theme.FullUiTypefaceRole.TELEMETRY)
+        }
+        listOf(kaBadgeView, kBadgeView, laserBadgeView, xBadgeView, mrcdBadgeView, wazeBadgeView).forEach {
+            it.typeface = catalog.typeface(theme, com.example.theme.FullUiTypefaceRole.TELEMETRY)
+        }
+        headerTitleView.letterSpacing = when (theme) {
+            com.example.state.FullUiTheme.OG -> 0.06f
+            com.example.state.FullUiTheme.WAZE_STYLE -> 0.04f
+            com.example.state.FullUiTheme.GOOGLE_MAPS_STYLE -> 0.015f
+            com.example.state.FullUiTheme.APPLE_MAPS_STYLE -> 0.01f
+            com.example.state.FullUiTheme.SIGNATURE -> 0.10f
+        }
+    }
+
     private fun applyDensityTypographyAndPadding() {
+        val runtimeThemeForTypeface = RuntimeThemeResolver.current()
+        val fullUiTheme = if (runtimeThemeForTypeface.isFullUiThemeActive) {
+            runtimeThemeForTypeface.fullUiTheme
+        } else {
+            com.example.state.FullUiTheme.OG
+        }
+        applyFullUiTypefaces(fullUiTheme)
+        val minimalChrome = fullUiTheme == com.example.state.FullUiTheme.APPLE_MAPS_STYLE
+        headerDotView.visibility = if (minimalChrome) View.GONE else View.VISIBLE
+        dividerView.visibility = if (minimalChrome) View.GONE else View.VISIBLE
         val compact = compactTopBarMode
         val ultraCompact = ultraCompactSingleRowMode
         val lowDpi = isCompactLowDpiMode
@@ -1207,6 +1248,7 @@ class DrivingSessionPanelView(context: Context) : LinearLayout(context) {
         val currentSig = RuntimeThemeResolver.current().signature
         if (lastIsNight == isNight && lastStyledThemeSig == currentSig) return
         lastIsNight = isNight
+        applyDensityTypographyAndPadding()
         applyThemeAndValues(
             trip = lastTrip,
             isNight = isNight,

@@ -1109,6 +1109,18 @@ class CarMapOverlayRenderer {
             com.example.theme.FullUiThemeCatalog.withAlpha(it.routeCasingArgb, 0x6C)
         } ?: PASSED_ROUTE_CASING_COLOR_ARGB
         val passedRouteInnerArgb = routeTokens?.routePassedArgb ?: PASSED_ROUTE_INNER_COLOR_ARGB
+        val routeLayoutSpec = if (runtimeTheme.isFullUiThemeActive) {
+            com.example.theme.FullUiLayoutCatalog.spec(runtimeTheme.fullUiTheme)
+        } else {
+            null
+        }
+        val routeInnerWidthScale = routeLayoutSpec?.routeWidthScale ?: 1f
+        val routeCasingWidthScale = routeLayoutSpec?.routeCasingWidthScale ?: 1f
+        val activeRouteCasingWidthPx = ACTIVE_ROUTE_CASING_WIDTH_PX * routeCasingWidthScale
+        val activeRouteInnerWidthPx = ACTIVE_ROUTE_INNER_WIDTH_PX * routeInnerWidthScale
+        val passedRouteCasingWidthPx = PASSED_ROUTE_CASING_WIDTH_PX * routeCasingWidthScale
+        val passedRouteInnerWidthPx = PASSED_ROUTE_INNER_WIDTH_PX * routeInnerWidthScale
+        val routeStrokeCap = if (routeLayoutSpec?.routeUsesButtCap == true) Paint.Cap.BUTT else Paint.Cap.ROUND
         val routeStyleKey = if (runtimeTheme.isFullUiThemeActive) {
             (runtimeTheme.fullUiTheme.ordinal + 1) * 10 + if (isDarkMap) 1 else 0
         } else {
@@ -1163,15 +1175,15 @@ class CarMapOverlayRenderer {
                 val passedCasing = Polyline(map).apply {
                     setPoints(passedGeo)
                     outlinePaint.color = passedRouteCasingArgb
-                    outlinePaint.strokeWidth = PASSED_ROUTE_CASING_WIDTH_PX
-                    outlinePaint.strokeCap = Paint.Cap.ROUND
+                    outlinePaint.strokeWidth = passedRouteCasingWidthPx
+                    outlinePaint.strokeCap = routeStrokeCap
                     outlinePaint.strokeJoin = Paint.Join.ROUND
                 }
                 val passedInner = Polyline(map).apply {
                     setPoints(passedGeo)
                     outlinePaint.color = passedRouteInnerArgb
-                    outlinePaint.strokeWidth = PASSED_ROUTE_INNER_WIDTH_PX
-                    outlinePaint.strokeCap = Paint.Cap.ROUND
+                    outlinePaint.strokeWidth = passedRouteInnerWidthPx
+                    outlinePaint.strokeCap = routeStrokeCap
                     outlinePaint.strokeJoin = Paint.Join.ROUND
                 }
                 routePolylines.add(passedCasing)
@@ -1186,8 +1198,8 @@ class CarMapOverlayRenderer {
                 val casingPoly = Polyline(map).apply {
                     setPoints(toGeoPointsList(forwardPts))
                     outlinePaint.color = activeRouteCasingArgb
-                    outlinePaint.strokeWidth = ACTIVE_ROUTE_CASING_WIDTH_PX
-                    outlinePaint.strokeCap = Paint.Cap.ROUND
+                    outlinePaint.strokeWidth = activeRouteCasingWidthPx
+                    outlinePaint.strokeCap = routeStrokeCap
                     outlinePaint.strokeJoin = Paint.Join.ROUND
                 }
                 routePolylines.add(casingPoly)
@@ -1215,8 +1227,8 @@ class CarMapOverlayRenderer {
                         val segCasing = Polyline(map).apply {
                             setPoints(segGeoPoints)
                             outlinePaint.color = activeRouteCasingArgb
-                            outlinePaint.strokeWidth = ACTIVE_ROUTE_CASING_WIDTH_PX
-                            outlinePaint.strokeCap = Paint.Cap.ROUND
+                            outlinePaint.strokeWidth = activeRouteCasingWidthPx
+                            outlinePaint.strokeCap = routeStrokeCap
                             outlinePaint.strokeJoin = Paint.Join.ROUND
                         }
                         routePolylines.add(segCasing)
@@ -1226,8 +1238,8 @@ class CarMapOverlayRenderer {
                     val poly = Polyline(map).apply {
                         setPoints(segGeoPoints)
                         outlinePaint.color = colorArgb
-                        outlinePaint.strokeWidth = ACTIVE_ROUTE_INNER_WIDTH_PX
-                        outlinePaint.strokeCap = Paint.Cap.ROUND
+                        outlinePaint.strokeWidth = activeRouteInnerWidthPx
+                        outlinePaint.strokeCap = routeStrokeCap
                         outlinePaint.strokeJoin = Paint.Join.ROUND
                     }
                     routePolylines.add(poly)
@@ -1247,15 +1259,15 @@ class CarMapOverlayRenderer {
                 val passedCasing = Polyline(map).apply {
                     setPoints(passedGeo)
                     outlinePaint.color = passedRouteCasingArgb
-                    outlinePaint.strokeWidth = PASSED_ROUTE_CASING_WIDTH_PX
-                    outlinePaint.strokeCap = Paint.Cap.ROUND
+                    outlinePaint.strokeWidth = passedRouteCasingWidthPx
+                    outlinePaint.strokeCap = routeStrokeCap
                     outlinePaint.strokeJoin = Paint.Join.ROUND
                 }
                 val passedInner = Polyline(map).apply {
                     setPoints(passedGeo)
                     outlinePaint.color = passedRouteInnerArgb
-                    outlinePaint.strokeWidth = PASSED_ROUTE_INNER_WIDTH_PX
-                    outlinePaint.strokeCap = Paint.Cap.ROUND
+                    outlinePaint.strokeWidth = passedRouteInnerWidthPx
+                    outlinePaint.strokeCap = routeStrokeCap
                     outlinePaint.strokeJoin = Paint.Join.ROUND
                 }
                 routePolylines.add(passedCasing)
@@ -1269,15 +1281,15 @@ class CarMapOverlayRenderer {
                 val casingPoly = Polyline(map).apply {
                     setPoints(geoPoints)
                     outlinePaint.color = activeRouteCasingArgb
-                    outlinePaint.strokeWidth = ACTIVE_ROUTE_CASING_WIDTH_PX
-                    outlinePaint.strokeCap = Paint.Cap.ROUND
+                    outlinePaint.strokeWidth = activeRouteCasingWidthPx
+                    outlinePaint.strokeCap = routeStrokeCap
                     outlinePaint.strokeJoin = Paint.Join.ROUND
                 }
                 val innerPoly = Polyline(map).apply {
                     setPoints(geoPoints)
                     outlinePaint.color = activeRouteColorArgb
-                    outlinePaint.strokeWidth = ACTIVE_ROUTE_INNER_WIDTH_PX
-                    outlinePaint.strokeCap = Paint.Cap.ROUND
+                    outlinePaint.strokeWidth = activeRouteInnerWidthPx
+                    outlinePaint.strokeCap = routeStrokeCap
                     outlinePaint.strokeJoin = Paint.Join.ROUND
                 }
                 routePolylines.add(casingPoly)

@@ -86,6 +86,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.state.DriverMode
+import com.example.state.FullUiTheme
 import com.example.theme.CockpitThemeSpec
 import com.example.theme.CockpitThemeState
 import com.example.theme.ResolvedRuntimeTheme
@@ -96,6 +97,65 @@ import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.RadarTheme
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+
+@Composable
+private fun FullUiThemeLegacyPacksLockedNotice(
+    fullUiThemeLabel: String,
+    banditModeEnabled: Boolean,
+    onExitBandit: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = RadarTheme.colors
+    Surface(
+        color = colors.cardElevated.copy(alpha = 0.82f),
+        shape = RoundedCornerShape(colors.cardCornerRadius),
+        border = BorderStroke(colors.cardBorderWidth, colors.outline),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("full_ui_theme_legacy_packs_locked")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Default.Palette,
+                contentDescription = null,
+                tint = colors.accent,
+                modifier = Modifier.size(22.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "OG cockpit packs paused",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colors.textPrimary
+                )
+                Text(
+                    text = "$fullUiThemeLabel is a complete frontend overhaul. Garage/community recolor packs are preserved but inactive until Full UI Theme returns to OG RadarHUD.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary
+                )
+            }
+            if (banditModeEnabled) {
+                OutlinedButton(
+                    onClick = onExitBandit,
+                    border = BorderStroke(1.dp, colors.accent),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.heightIn(min = 40.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.theme_bandit_exit_button),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.accent
+                    )
+                }
+            }
+        }
+    }
+}
 
 private val ThemePreviewAsphaltDark = Color(0xFF0A0D13)
 private val ThemePreviewAsphaltMid = Color(0xFF141923)
@@ -127,9 +187,20 @@ internal fun GarageCockpitThemeSection(
     val driverMode by viewModel.driverMode.collectAsStateWithLifecycle()
     val themeState by viewModel.cockpitThemeState.collectAsStateWithLifecycle()
     val banditModeEnabled by viewModel.banditModeEnabled.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
     val currentSpeedMph by viewModel.currentSpeedMph.collectAsStateWithLifecycle()
     val importResult by viewModel.themeImportDialogResult.collectAsStateWithLifecycle()
     val isImporting by viewModel.isImportingTheme.collectAsStateWithLifecycle()
+
+    if (settings.fullUiTheme != FullUiTheme.OG) {
+        FullUiThemeLegacyPacksLockedNotice(
+            fullUiThemeLabel = settings.fullUiTheme.label,
+            banditModeEnabled = banditModeEnabled,
+            onExitBandit = { viewModel.exitBanditMode() },
+            modifier = modifier
+        )
+        return
+    }
 
     var dropdownExpanded by remember { mutableStateOf(false) }
     var pendingDeleteThemeId by rememberSaveable { mutableStateOf<String?>(null) }

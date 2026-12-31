@@ -2722,6 +2722,68 @@ internal fun RouteOverviewMapCanvas(
         )
     }
 
+    val fullUiMapChromeLayout = if (!runtimeTheme.isBanditOverride && runtimeTheme.isFullUiThemeActive) {
+        com.example.theme.FullUiLayoutCatalog.spec(settings.fullUiTheme).phoneMapChromeLayout
+    } else {
+        com.example.theme.FullUiPhoneMapChromeLayout.LEGACY
+    }
+    val mapSelectorOuterShape = when (fullUiMapChromeLayout) {
+        com.example.theme.FullUiPhoneMapChromeLayout.BUBBLE_CONTROLS -> RoundedCornerShape(percent = 50)
+        com.example.theme.FullUiPhoneMapChromeLayout.MATERIAL_LAYERED_FABS -> RoundedCornerShape(18.dp)
+        com.example.theme.FullUiPhoneMapChromeLayout.FROSTED_MINIMAL -> RoundedCornerShape(24.dp)
+        com.example.theme.FullUiPhoneMapChromeLayout.COMMAND_RAIL -> RoundedCornerShape(8.dp)
+        com.example.theme.FullUiPhoneMapChromeLayout.LEGACY -> RoundedCornerShape(18.dp)
+    }
+    val mapSelectorOptionShape = when (fullUiMapChromeLayout) {
+        com.example.theme.FullUiPhoneMapChromeLayout.BUBBLE_CONTROLS -> RoundedCornerShape(percent = 50)
+        com.example.theme.FullUiPhoneMapChromeLayout.MATERIAL_LAYERED_FABS -> RoundedCornerShape(12.dp)
+        com.example.theme.FullUiPhoneMapChromeLayout.FROSTED_MINIMAL -> RoundedCornerShape(18.dp)
+        com.example.theme.FullUiPhoneMapChromeLayout.COMMAND_RAIL -> RoundedCornerShape(5.dp)
+        com.example.theme.FullUiPhoneMapChromeLayout.LEGACY -> RoundedCornerShape(12.dp)
+    }
+    val mapSelectorAlpha = when (fullUiMapChromeLayout) {
+        com.example.theme.FullUiPhoneMapChromeLayout.FROSTED_MINIMAL -> 0.72f
+        com.example.theme.FullUiPhoneMapChromeLayout.MATERIAL_LAYERED_FABS -> 0.97f
+        else -> 0.92f
+    }
+    val mapSelectorAlignment = when (fullUiMapChromeLayout) {
+        com.example.theme.FullUiPhoneMapChromeLayout.FROSTED_MINIMAL -> Alignment.TopCenter
+        com.example.theme.FullUiPhoneMapChromeLayout.COMMAND_RAIL -> Alignment.TopStart
+        else -> Alignment.TopEnd
+    }
+    val mapSelectorPadding = when (fullUiMapChromeLayout) {
+        com.example.theme.FullUiPhoneMapChromeLayout.LEGACY -> PaddingValues(top = 74.dp, end = 14.dp)
+        com.example.theme.FullUiPhoneMapChromeLayout.BUBBLE_CONTROLS -> PaddingValues(top = 68.dp, end = 10.dp)
+        com.example.theme.FullUiPhoneMapChromeLayout.MATERIAL_LAYERED_FABS -> PaddingValues(top = 86.dp, end = 18.dp)
+        com.example.theme.FullUiPhoneMapChromeLayout.FROSTED_MINIMAL -> PaddingValues(top = 70.dp)
+        com.example.theme.FullUiPhoneMapChromeLayout.COMMAND_RAIL -> PaddingValues(top = 76.dp, start = 12.dp)
+    }
+    val mapSelectorOptionSpacing = when (fullUiMapChromeLayout) {
+        com.example.theme.FullUiPhoneMapChromeLayout.MATERIAL_LAYERED_FABS -> 6.dp
+        com.example.theme.FullUiPhoneMapChromeLayout.FROSTED_MINIMAL -> 8.dp
+        else -> 4.dp
+    }
+    val recenterShape = when (fullUiMapChromeLayout) {
+        com.example.theme.FullUiPhoneMapChromeLayout.BUBBLE_CONTROLS -> RoundedCornerShape(28.dp)
+        com.example.theme.FullUiPhoneMapChromeLayout.MATERIAL_LAYERED_FABS -> RoundedCornerShape(16.dp)
+        com.example.theme.FullUiPhoneMapChromeLayout.FROSTED_MINIMAL -> RoundedCornerShape(28.dp)
+        com.example.theme.FullUiPhoneMapChromeLayout.COMMAND_RAIL -> RoundedCornerShape(8.dp)
+        com.example.theme.FullUiPhoneMapChromeLayout.LEGACY -> RoundedCornerShape(24.dp)
+    }
+    val recenterExtraBottomPadding = when (fullUiMapChromeLayout) {
+        com.example.theme.FullUiPhoneMapChromeLayout.MATERIAL_LAYERED_FABS -> 8.dp
+        com.example.theme.FullUiPhoneMapChromeLayout.FROSTED_MINIMAL -> 14.dp
+        com.example.theme.FullUiPhoneMapChromeLayout.BUBBLE_CONTROLS -> 4.dp
+        else -> 0.dp
+    }
+    val recenterAlignment = when (fullUiMapChromeLayout) {
+        com.example.theme.FullUiPhoneMapChromeLayout.BUBBLE_CONTROLS,
+        com.example.theme.FullUiPhoneMapChromeLayout.COMMAND_RAIL -> Alignment.BottomStart
+        else -> Alignment.BottomEnd
+    }
+    val recenterStartPadding = if (recenterAlignment == Alignment.BottomStart) 16.dp else 0.dp
+    val recenterEndPadding = if (recenterAlignment == Alignment.BottomStart) 0.dp else 16.dp
+
     var alertClockEpochMs by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(isRouteInProgress, shouldKeepMapActive) {
         if (!isRouteInProgress || !shouldKeepMapActive) return@LaunchedEffect
@@ -4434,6 +4496,18 @@ internal fun RouteOverviewMapCanvas(
     val fullUiRouteTokens = remember(settings.fullUiTheme, useDarkMap) {
         com.example.theme.FullUiThemeCatalog.tokens(settings.fullUiTheme, useDarkMap)
     }
+    val fullUiRouteLayoutSpec = remember(settings.fullUiTheme) {
+        com.example.theme.FullUiLayoutCatalog.spec(settings.fullUiTheme)
+    }
+    val useFullUiRouteGeometry = !runtimeTheme.isBanditOverride && runtimeTheme.isFullUiThemeActive
+    val routeInnerWidthScale = if (useFullUiRouteGeometry) fullUiRouteLayoutSpec.routeWidthScale else 1f
+    val routeCasingWidthScale = if (useFullUiRouteGeometry) fullUiRouteLayoutSpec.routeCasingWidthScale else 1f
+    val routeStrokeCap = if (useFullUiRouteGeometry && fullUiRouteLayoutSpec.routeUsesButtCap) {
+        Paint.Cap.BUTT
+    } else {
+        Paint.Cap.ROUND
+    }
+
     val activeRouteColorArgb = if (!runtimeTheme.isBanditOverride && runtimeTheme.isFullUiThemeActive) {
         fullUiRouteTokens.routePrimaryArgb
     } else if (!runtimeTheme.isBanditOverride && runtimeTheme.isCustomOrNonDefaultActive) {
@@ -4544,8 +4618,8 @@ internal fun RouteOverviewMapCanvas(
                     setPoints(altGeoPts)
                     outlinePaint.apply {
                         color = altOutlineArgb
-                        strokeWidth = 9.5f * density
-                        strokeCap = Paint.Cap.ROUND
+                        strokeWidth = 9.5f * density * routeCasingWidthScale
+                        strokeCap = routeStrokeCap
                         strokeJoin = Paint.Join.ROUND
                         isAntiAlias = true
                     }
@@ -4559,8 +4633,8 @@ internal fun RouteOverviewMapCanvas(
                     setPoints(altGeoPts)
                     outlinePaint.apply {
                         color = altFillArgb
-                        strokeWidth = 6.2f * density
-                        strokeCap = Paint.Cap.ROUND
+                        strokeWidth = 6.2f * density * routeInnerWidthScale
+                        strokeCap = routeStrokeCap
                         strokeJoin = Paint.Join.ROUND
                         isAntiAlias = true
                     }
@@ -4591,8 +4665,8 @@ internal fun RouteOverviewMapCanvas(
                     } else {
                         AndroidColor.argb(220, 11, 24, 44)
                     }
-                    strokeWidth = 11.5f * density
-                    strokeCap = Paint.Cap.ROUND
+                    strokeWidth = 11.5f * density * routeCasingWidthScale
+                    strokeCap = routeStrokeCap
                     strokeJoin = Paint.Join.ROUND
                     isAntiAlias = true
                 }
@@ -4602,8 +4676,8 @@ internal fun RouteOverviewMapCanvas(
                 setPoints(activeGeoPts)
                 outlinePaint.apply {
                     color = activeRouteColorArgb
-                    strokeWidth = 7.2f * density
-                    strokeCap = Paint.Cap.ROUND
+                    strokeWidth = 7.2f * density * routeInnerWidthScale
+                    strokeCap = routeStrokeCap
                     strokeJoin = Paint.Join.ROUND
                     isAntiAlias = true
                 }
@@ -4629,8 +4703,8 @@ internal fun RouteOverviewMapCanvas(
                     setPoints(segmentGeoPts)
                     outlinePaint.apply {
                         color = trafficTintArgb
-                        strokeWidth = 7.2f * density
-                        strokeCap = Paint.Cap.ROUND
+                        strokeWidth = 7.2f * density * routeInnerWidthScale
+                        strokeCap = routeStrokeCap
                         strokeJoin = Paint.Join.ROUND
                         isAntiAlias = true
                     }
@@ -4907,17 +4981,17 @@ internal fun RouteOverviewMapCanvas(
 
         if (onMapViewThemeChange != null) {
             Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = tc.cardElevated.copy(alpha = 0.92f),
+                shape = mapSelectorOuterShape,
+                color = tc.cardElevated.copy(alpha = mapSelectorAlpha),
                 border = BorderStroke(1.dp, tc.outline),
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 74.dp, end = 14.dp)
+                    .align(mapSelectorAlignment)
+                    .padding(mapSelectorPadding)
                     .testTag("phone_map_view_selector")
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(mapSelectorOptionSpacing),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     val isSatelliteSelected = viewTheme == MapViewTheme.SATELLITE && hasTomTomKey
@@ -4938,7 +5012,7 @@ internal fun RouteOverviewMapCanvas(
                                     onMapViewThemeChange(themeOpt)
                                 }
                             },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = mapSelectorOptionShape,
                             color = if (isSelected) tc.accent.copy(alpha = 0.22f) else androidx.compose.ui.graphics.Color.Transparent,
                             border = if (isSelected) BorderStroke(1.dp, tc.accent.copy(alpha = 0.65f)) else null,
                             modifier = Modifier
@@ -5006,13 +5080,17 @@ internal fun RouteOverviewMapCanvas(
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
-                .align(Alignment.BottomEnd)
+                .align(recenterAlignment)
                 .navigationBarsPadding()
-                .padding(end = 16.dp, bottom = recenterBottomPadding)
+                .padding(
+                    start = recenterStartPadding,
+                    end = recenterEndPadding,
+                    bottom = recenterBottomPadding + recenterExtraBottomPadding
+                )
         ) {
             Button(
                 onClick = { recenterTrigger++ },
-                shape = RoundedCornerShape(24.dp),
+                shape = recenterShape,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
                     contentColor = tc.accent

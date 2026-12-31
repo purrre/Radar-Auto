@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -89,6 +91,7 @@ fun CockpitScreen(
     val filterMode by viewModel.filterMode.collectAsStateWithLifecycle()
     val permissions by viewModel.permissions.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val banditModeEnabled by viewModel.banditModeEnabled.collectAsStateWithLifecycle()
     val driverMode by viewModel.driverMode.collectAsStateWithLifecycle()
     val uiPolicy = DriverModeSilo.uiPolicyFor(driverMode)
     val averageSpeedZone by viewModel.averageSpeedZone.collectAsStateWithLifecycle()
@@ -122,262 +125,371 @@ fun CockpitScreen(
     val showOnboarding = (navStatus != NavSdkStatus.READY && navStatus != NavSdkStatus.NAVIGATING) ||
         !permissions.allCoreGranted
 
+    val primaryListState = rememberLazyListState()
+    val secondaryListState = rememberLazyListState()
+
+    val fullUiLayoutSpec = remember(settings.fullUiTheme, banditModeEnabled) {
+        com.example.theme.FullUiLayoutCatalog.spec(
+            if (!banditModeEnabled) settings.fullUiTheme else com.example.state.FullUiTheme.OG
+        )
+    }
+    val compactHorizontalPadding = fullUiLayoutSpec.phoneHorizontalPaddingDp.dp
+    val compactSectionSpacing = fullUiLayoutSpec.phoneSectionSpacingDp.dp
+
+    LaunchedEffect(fullUiLayoutSpec.phoneCockpitLayout) {
+        primaryListState.scrollToItem(0)
+        secondaryListState.scrollToItem(0)
+    }
+
+    fun LazyListScope.heroGroup() {
+        item(key = "hero_banner", contentType = "hero") {
+            CockpitHeroBannerSlot(viewModel = viewModel, navStatus = navStatus)
+        }
+    }
+
+    fun LazyListScope.activeTripGroup() {
+        if (isRouteActive) {
+            item(key = "active_trip_info", contentType = "active_trip_info") {
+                CockpitActiveTripInfoSlot(
+                    viewModel = viewModel,
+                    destinationName = activeDest?.name ?: activeRoutePlan?.destination?.name,
+                    useMetricUnits = settings.useMetricUnits,
+                    onOpenNavigateTab = onOpenNavigateTab
+                )
+            }
+        }
+    }
+
+    fun LazyListScope.nextTurnGroup() {
+        if (isRouteActive) {
+            item(key = "next_turn_intersection_preview", contentType = "next_turn_preview") {
+                CockpitNextTurnPreviewSlot(
+                    viewModel = viewModel,
+                    isExpanded = isNextTurnDrawerExpanded,
+                    onToggleExpanded = { isNextTurnDrawerExpanded = !isNextTurnDrawerExpanded }
+                )
+            }
+        }
+    }
+
+    fun LazyListScope.gaugeGroup() {
+        item(key = "speed_radar_gauge", contentType = "gauge") {
+            CockpitSpeedGaugeSlot(viewModel = viewModel)
+        }
+    }
+
+    fun LazyListScope.priorityThreatGroup() {
+        item(key = "unified_priority_threat", contentType = "priority_threat") {
+            CockpitPriorityThreatSlot(viewModel = viewModel)
+        }
+    }
+
+    fun LazyListScope.statusBannerGroup() {
+        item(key = "standalone_lockout_cue", contentType = "standalone_lockout") {
+            CockpitStandaloneLockoutBannerSlot(viewModel = viewModel, driverMode = driverMode)
+        }
+        item(key = "gps_loss_banner", contentType = "gps_loss") {
+            CockpitGpsLossBannerSlot(viewModel = viewModel)
+        }
+        item(key = "active_camera_banner", contentType = "camera_alert") {
+            CockpitActiveCameraBannerSlot(viewModel = viewModel)
+        }
+    }
+
+    fun LazyListScope.quickActionsGroup() {
+        item(key = "quick_action_dock", contentType = "dock") {
+            CockpitQuickActionDockSlot(
+                viewModel = viewModel,
+                recordAudioGranted = permissions.recordAudioGranted
+            )
+        }
+    }
+
+    fun LazyListScope.secondaryStatusGroup() {
+        if (averageSpeedZone.active) {
+            item(key = "avg_speed_zone", contentType = "banner") {
+                AverageSpeedZoneBanner(
+                    zone = averageSpeedZone,
+                    onStopSimulator = { viewModel.toggleAverageSpeedZoneSimulator() }
+                )
+            }
+        }
+        if (settings.riskScoreEnabled) {
+            item(key = "enforcement_risk", contentType = "risk") {
+                CockpitEnforcementRiskSlot(viewModel = viewModel)
+            }
+        }
+        if (showOnboarding) {
+            item(key = "onboarding_action", contentType = "onboarding") {
+                OnboardingActionCard(
+                    navStatus = navStatus,
+                    navMessage = navMessage,
+                    permissionsGranted = permissions.allCoreGranted,
+                    onAcceptTerms = {
+                        (context as? Activity)?.let { viewModel.initializeNavSdkWithTerms(it) }
+                    },
+                    onOpenDevices = onOpenDevicesTab
+                )
+            }
+        }
+    }
+
+    fun LazyListScope.aheadGroup() {
+        item(key = "ahead_header", contentType = "header") {
+            AheadHeaderRow(
+                filterMode = filterMode,
+                count = filteredAlerts.size,
+                onPollNow = { viewModel.pollSabreNow() }
+            )
+        }
+        if (filteredAlerts.isEmpty()) {
+            item(key = "clear_road_empty", contentType = "empty") {
+                ClearRoadEmptyState(filterMode = filterMode)
+            }
+        } else {
+            items(
+                items = filteredAlerts,
+                key = { it.id },
+                contentType = { "road_alert" }
+            ) { alert ->
+                CockpitRoadAlertItemSlot(viewModel = viewModel, alert = alert)
+            }
+        }
+    }
+
+    fun LazyListScope.tripAndTelemetryGroup() {
+        item(key = "section_trip", contentType = "trip_summary") {
+            CockpitRouteAndTripSectionSlot(
+                viewModel = viewModel,
+                onOpenNavigateTab = onOpenNavigateTab
+            )
+        }
+        item(key = "section_saved_trips", contentType = "saved_trips") {
+            CockpitSavedTripsSection(
+                viewModel = viewModel,
+                useMetricUnits = settings.useMetricUnits
+            )
+        }
+        if (uiPolicy.showCockpitBandBogeyDeepDive) {
+            item(key = "section_band_bogey", contentType = "bogey_telemetry") {
+                CockpitActiveBandBogeySlot(
+                    viewModel = viewModel,
+                    onOpenDevicesTab = onOpenDevicesTab,
+                    onOpenDiagnostics = onOpenDiagnostics
+                )
+            }
+        }
+    }
+
+    fun LazyListScope.bottomSpacer(heightDp: Int) {
+        item(key = "bottom_spacer", contentType = "spacer") {
+            Spacer(modifier = Modifier.height(heightDp.dp))
+        }
+    }
+
+    fun LazyListScope.compactThemeContent() {
+        when (fullUiLayoutSpec.phoneCockpitLayout) {
+            com.example.theme.FullUiPhoneCockpitLayout.LEGACY -> {
+                heroGroup()
+                activeTripGroup()
+                nextTurnGroup()
+                gaugeGroup()
+                priorityThreatGroup()
+                statusBannerGroup()
+                quickActionsGroup()
+                secondaryStatusGroup()
+                aheadGroup()
+                tripAndTelemetryGroup()
+            }
+            com.example.theme.FullUiPhoneCockpitLayout.HAZARD_FEED -> {
+                priorityThreatGroup()
+                statusBannerGroup()
+                quickActionsGroup()
+                aheadGroup()
+                activeTripGroup()
+                nextTurnGroup()
+                gaugeGroup()
+                secondaryStatusGroup()
+                heroGroup()
+                tripAndTelemetryGroup()
+            }
+            com.example.theme.FullUiPhoneCockpitLayout.NAVIGATION_CARDS -> {
+                nextTurnGroup()
+                activeTripGroup()
+                gaugeGroup()
+                priorityThreatGroup()
+                statusBannerGroup()
+                aheadGroup()
+                quickActionsGroup()
+                secondaryStatusGroup()
+                heroGroup()
+                tripAndTelemetryGroup()
+            }
+            com.example.theme.FullUiPhoneCockpitLayout.MINIMAL_GLANCE -> {
+                gaugeGroup()
+                activeTripGroup()
+                nextTurnGroup()
+                priorityThreatGroup()
+                statusBannerGroup()
+                aheadGroup()
+                tripAndTelemetryGroup()
+                quickActionsGroup()
+                secondaryStatusGroup()
+                heroGroup()
+            }
+            com.example.theme.FullUiPhoneCockpitLayout.COMMAND_DECK -> {
+                quickActionsGroup()
+                gaugeGroup()
+                priorityThreatGroup()
+                activeTripGroup()
+                nextTurnGroup()
+                statusBannerGroup()
+                aheadGroup()
+                tripAndTelemetryGroup()
+                secondaryStatusGroup()
+                heroGroup()
+            }
+        }
+    }
+
+    fun LazyListScope.widePrimaryThemeContent() {
+        when (fullUiLayoutSpec.phoneCockpitLayout) {
+            com.example.theme.FullUiPhoneCockpitLayout.LEGACY -> {
+                heroGroup()
+                activeTripGroup()
+                gaugeGroup()
+                priorityThreatGroup()
+                statusBannerGroup()
+                quickActionsGroup()
+                secondaryStatusGroup()
+                bottomSpacer(24)
+            }
+            com.example.theme.FullUiPhoneCockpitLayout.HAZARD_FEED -> {
+                priorityThreatGroup()
+                statusBannerGroup()
+                quickActionsGroup()
+                aheadGroup()
+                heroGroup()
+                bottomSpacer(22)
+            }
+            com.example.theme.FullUiPhoneCockpitLayout.NAVIGATION_CARDS -> {
+                nextTurnGroup()
+                activeTripGroup()
+                gaugeGroup()
+                heroGroup()
+                bottomSpacer(28)
+            }
+            com.example.theme.FullUiPhoneCockpitLayout.MINIMAL_GLANCE -> {
+                gaugeGroup()
+                activeTripGroup()
+                nextTurnGroup()
+                priorityThreatGroup()
+                statusBannerGroup()
+                heroGroup()
+                bottomSpacer(30)
+            }
+            com.example.theme.FullUiPhoneCockpitLayout.COMMAND_DECK -> {
+                quickActionsGroup()
+                priorityThreatGroup()
+                aheadGroup()
+                activeTripGroup()
+                nextTurnGroup()
+                heroGroup()
+                bottomSpacer(24)
+            }
+        }
+    }
+
+    fun LazyListScope.wideSecondaryThemeContent() {
+        when (fullUiLayoutSpec.phoneCockpitLayout) {
+            com.example.theme.FullUiPhoneCockpitLayout.LEGACY -> {
+                nextTurnGroup()
+                aheadGroup()
+                tripAndTelemetryGroup()
+                bottomSpacer(24)
+            }
+            com.example.theme.FullUiPhoneCockpitLayout.HAZARD_FEED -> {
+                nextTurnGroup()
+                activeTripGroup()
+                gaugeGroup()
+                secondaryStatusGroup()
+                tripAndTelemetryGroup()
+                bottomSpacer(22)
+            }
+            com.example.theme.FullUiPhoneCockpitLayout.NAVIGATION_CARDS -> {
+                priorityThreatGroup()
+                statusBannerGroup()
+                quickActionsGroup()
+                aheadGroup()
+                secondaryStatusGroup()
+                tripAndTelemetryGroup()
+                bottomSpacer(28)
+            }
+            com.example.theme.FullUiPhoneCockpitLayout.MINIMAL_GLANCE -> {
+                aheadGroup()
+                quickActionsGroup()
+                tripAndTelemetryGroup()
+                secondaryStatusGroup()
+                bottomSpacer(30)
+            }
+            com.example.theme.FullUiPhoneCockpitLayout.COMMAND_DECK -> {
+                gaugeGroup()
+                statusBannerGroup()
+                tripAndTelemetryGroup()
+                secondaryStatusGroup()
+                bottomSpacer(24)
+            }
+        }
+    }
+
     if (isExpandedWidth) {
         Row(
             modifier = modifier
                 .fillMaxSize()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(horizontal = compactHorizontalPadding, vertical = compactSectionSpacing),
+            horizontalArrangement = Arrangement.spacedBy(compactSectionSpacing)
         ) {
             LazyColumn(
-                modifier = Modifier.weight(1.15f),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(bottom = 128.dp)
+                state = primaryListState,
+                modifier = Modifier
+                    .weight(fullUiLayoutSpec.phoneWidePrimaryWeight)
+                    .fillMaxSize()
+                    .testTag("cockpit_lazy_column_primary"),
+                contentPadding = PaddingValues(bottom = 128.dp),
+                verticalArrangement = Arrangement.spacedBy(compactSectionSpacing)
             ) {
-                item(key = "hero_banner", contentType = "hero") {
-                    CockpitHeroBannerSlot(viewModel = viewModel, navStatus = navStatus)
-                }
-                if (isRouteActive) {
-                    item(key = "active_trip_info", contentType = "active_trip_info") {
-                        CockpitActiveTripInfoSlot(
-                            viewModel = viewModel,
-                            destinationName = activeDest?.name ?: activeRoutePlan?.destination?.name,
-                            useMetricUnits = settings.useMetricUnits,
-                            onOpenNavigateTab = onOpenNavigateTab
-                        )
-                    }
-                }
-                item(key = "speed_radar_gauge", contentType = "gauge") {
-                    CockpitSpeedGaugeSlot(viewModel = viewModel)
-                }
-                item(key = "unified_priority_threat", contentType = "priority_threat") {
-                    CockpitPriorityThreatSlot(viewModel = viewModel)
-                }
-                item(key = "standalone_lockout_cue", contentType = "standalone_lockout") {
-                    CockpitStandaloneLockoutBannerSlot(viewModel = viewModel, driverMode = driverMode)
-                }
-                item(key = "gps_loss_banner", contentType = "gps_loss") {
-                    CockpitGpsLossBannerSlot(viewModel = viewModel)
-                }
-                item(key = "active_camera_banner", contentType = "camera_alert") {
-                    CockpitActiveCameraBannerSlot(viewModel = viewModel)
-                }
-                item(key = "quick_action_dock", contentType = "dock") {
-                    CockpitQuickActionDockSlot(
-                        viewModel = viewModel,
-                        recordAudioGranted = permissions.recordAudioGranted
-                    )
-                }
-                if (averageSpeedZone.active) {
-                    item(key = "avg_speed_zone", contentType = "banner") {
-                        AverageSpeedZoneBanner(
-                            zone = averageSpeedZone,
-                            onStopSimulator = { viewModel.toggleAverageSpeedZoneSimulator() }
-                        )
-                    }
-                }
-                if (settings.riskScoreEnabled) {
-                    item(key = "enforcement_risk", contentType = "risk") {
-                        CockpitEnforcementRiskSlot(viewModel = viewModel)
-                    }
-                }
-                if (showOnboarding) {
-                    item(key = "onboarding_action", contentType = "onboarding") {
-                        OnboardingActionCard(
-                            navStatus = navStatus,
-                            navMessage = navMessage,
-                            permissionsGranted = permissions.allCoreGranted,
-                            onAcceptTerms = {
-                                (context as? Activity)?.let { viewModel.initializeNavSdkWithTerms(it) }
-                            },
-                            onOpenDevices = onOpenDevicesTab
-                        )
-                    }
-                }
-                item(key = "left_bottom_spacer", contentType = "spacer") {
-                    Spacer(modifier = Modifier.height(16.dp))
-                }
+                widePrimaryThemeContent()
             }
-
             LazyColumn(
-                modifier = Modifier.weight(0.85f),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(bottom = 128.dp)
+                state = secondaryListState,
+                modifier = Modifier
+                    .weight(fullUiLayoutSpec.phoneWideSecondaryWeight)
+                    .fillMaxSize()
+                    .testTag("cockpit_lazy_column_secondary"),
+                contentPadding = PaddingValues(bottom = 128.dp),
+                verticalArrangement = Arrangement.spacedBy(compactSectionSpacing)
             ) {
-                if (isRouteActive) {
-                    item(key = "next_turn_intersection_preview", contentType = "next_turn_preview") {
-                        CockpitNextTurnPreviewSlot(
-                            viewModel = viewModel,
-                            isExpanded = isNextTurnDrawerExpanded,
-                            onToggleExpanded = { isNextTurnDrawerExpanded = !isNextTurnDrawerExpanded }
-                        )
-                    }
-                }
-                item(key = "ahead_header", contentType = "header") {
-                    AheadHeaderRow(
-                        filterMode = filterMode,
-                        count = filteredAlerts.size,
-                        onPollNow = { viewModel.pollSabreNow() }
-                    )
-                }
-                if (filteredAlerts.isEmpty()) {
-                    item(key = "clear_road_empty", contentType = "empty") {
-                        ClearRoadEmptyState(filterMode = filterMode)
-                    }
-                } else {
-                    items(
-                        items = filteredAlerts,
-                        key = { it.id },
-                        contentType = { "road_alert" }
-                    ) { alert ->
-                        CockpitRoadAlertItemSlot(viewModel = viewModel, alert = alert)
-                    }
-                }
-                item(key = "section_trip", contentType = "trip_summary") {
-                    CockpitRouteAndTripSectionSlot(
-                        viewModel = viewModel,
-                        onOpenNavigateTab = onOpenNavigateTab
-                    )
-                }
-                item(key = "section_saved_trips", contentType = "saved_trips") {
-                    CockpitSavedTripsSection(
-                        viewModel = viewModel,
-                        useMetricUnits = settings.useMetricUnits
-                    )
-                }
-                if (uiPolicy.showCockpitBandBogeyDeepDive) {
-                    item(key = "section_band_bogey", contentType = "bogey_telemetry") {
-                        CockpitActiveBandBogeySlot(
-                            viewModel = viewModel,
-                            onOpenDevicesTab = onOpenDevicesTab,
-                            onOpenDiagnostics = onOpenDiagnostics
-                        )
-                    }
-                }
-                item(key = "right_bottom_spacer", contentType = "spacer") {
-                    Spacer(modifier = Modifier.height(16.dp))
-                }
+                wideSecondaryThemeContent()
             }
         }
     } else {
         LazyColumn(
-            modifier = modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 128.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            state = primaryListState,
+            modifier = modifier
+                .fillMaxSize()
+                .testTag("cockpit_lazy_column"),
+            contentPadding = PaddingValues(
+                start = compactHorizontalPadding,
+                end = compactHorizontalPadding,
+                top = compactSectionSpacing,
+                bottom = 128.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(compactSectionSpacing)
         ) {
-            item(key = "hero_banner", contentType = "hero") {
-                CockpitHeroBannerSlot(viewModel = viewModel, navStatus = navStatus)
-            }
-            if (isRouteActive) {
-                item(key = "active_trip_info", contentType = "active_trip_info") {
-                    CockpitActiveTripInfoSlot(
-                        viewModel = viewModel,
-                        destinationName = activeDest?.name ?: activeRoutePlan?.destination?.name,
-                        useMetricUnits = settings.useMetricUnits,
-                        onOpenNavigateTab = onOpenNavigateTab
-                    )
-                }
-                item(key = "next_turn_intersection_preview", contentType = "next_turn_preview") {
-                    CockpitNextTurnPreviewSlot(
-                        viewModel = viewModel,
-                        isExpanded = isNextTurnDrawerExpanded,
-                        onToggleExpanded = { isNextTurnDrawerExpanded = !isNextTurnDrawerExpanded }
-                    )
-                }
-            }
-            item(key = "speed_radar_gauge", contentType = "gauge") {
-                CockpitSpeedGaugeSlot(viewModel = viewModel)
-            }
-            item(key = "unified_priority_threat", contentType = "priority_threat") {
-                CockpitPriorityThreatSlot(viewModel = viewModel)
-            }
-            item(key = "standalone_lockout_cue", contentType = "standalone_lockout") {
-                CockpitStandaloneLockoutBannerSlot(viewModel = viewModel, driverMode = driverMode)
-            }
-            item(key = "gps_loss_banner", contentType = "gps_loss") {
-                CockpitGpsLossBannerSlot(viewModel = viewModel)
-            }
-            item(key = "active_camera_banner", contentType = "camera_alert") {
-                CockpitActiveCameraBannerSlot(viewModel = viewModel)
-            }
-            item(key = "quick_action_dock", contentType = "dock") {
-                CockpitQuickActionDockSlot(
-                    viewModel = viewModel,
-                    recordAudioGranted = permissions.recordAudioGranted
-                )
-            }
-            if (averageSpeedZone.active) {
-                item(key = "avg_speed_zone", contentType = "banner") {
-                    AverageSpeedZoneBanner(
-                        zone = averageSpeedZone,
-                        onStopSimulator = { viewModel.toggleAverageSpeedZoneSimulator() }
-                    )
-                }
-            }
-            if (settings.riskScoreEnabled) {
-                item(key = "enforcement_risk", contentType = "risk") {
-                    CockpitEnforcementRiskSlot(viewModel = viewModel)
-                }
-            }
-            if (showOnboarding) {
-                item(key = "onboarding_action", contentType = "onboarding") {
-                    OnboardingActionCard(
-                        navStatus = navStatus,
-                        navMessage = navMessage,
-                        permissionsGranted = permissions.allCoreGranted,
-                        onAcceptTerms = {
-                            (context as? Activity)?.let { viewModel.initializeNavSdkWithTerms(it) }
-                        },
-                        onOpenDevices = onOpenDevicesTab
-                    )
-                }
-            }
-            item(key = "ahead_header", contentType = "header") {
-                AheadHeaderRow(
-                    filterMode = filterMode,
-                    count = filteredAlerts.size,
-                    onPollNow = { viewModel.pollSabreNow() }
-                )
-            }
-            if (filteredAlerts.isEmpty()) {
-                item(key = "clear_road_empty", contentType = "empty") {
-                    ClearRoadEmptyState(filterMode = filterMode)
-                }
-            } else {
-                items(
-                    items = filteredAlerts,
-                    key = { it.id },
-                    contentType = { "road_alert" }
-                ) { alert ->
-                    CockpitRoadAlertItemSlot(viewModel = viewModel, alert = alert)
-                }
-            }
-            item(key = "section_trip", contentType = "trip_summary") {
-                CockpitRouteAndTripSectionSlot(
-                    viewModel = viewModel,
-                    onOpenNavigateTab = onOpenNavigateTab
-                )
-            }
-            item(key = "section_saved_trips", contentType = "saved_trips") {
-                CockpitSavedTripsSection(
-                    viewModel = viewModel,
-                    useMetricUnits = settings.useMetricUnits
-                )
-            }
-            if (uiPolicy.showCockpitBandBogeyDeepDive) {
-                item(key = "section_band_bogey", contentType = "bogey_telemetry") {
-                    CockpitActiveBandBogeySlot(
-                        viewModel = viewModel,
-                        onOpenDevicesTab = onOpenDevicesTab,
-                        onOpenDiagnostics = onOpenDiagnostics
-                    )
-                }
-            }
-            item(key = "bottom_spacer", contentType = "spacer") {
-                Spacer(modifier = Modifier.height(12.dp))
-            }
+            compactThemeContent()
         }
     }
+
 }
 
 @Composable

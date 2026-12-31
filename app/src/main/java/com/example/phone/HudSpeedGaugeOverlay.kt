@@ -38,12 +38,14 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.state.FullUiTheme
 import com.example.state.HudGaugeSnapshot
 import com.example.state.RadarAppState
 import com.example.state.SpeedLimitEvaluator
@@ -55,6 +57,7 @@ import com.example.state.UnidenConnectionState
 import com.example.ui.theme.CockpitCard
 import com.example.ui.theme.CockpitCardElevated
 import com.example.ui.theme.CockpitObsidian
+import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.HudPlaqueDark
 import com.example.ui.theme.HudPlaqueDarkBorder
@@ -316,6 +319,115 @@ private fun SpeedZoneStatusChip(snapshot: HudGaugeSnapshot) {
     }
 }
 
+private data class SpeedPlaqueThemeStyle(
+    val speedBackground: Color,
+    val speedBorderNormal: Color,
+    val speedInk: Color,
+    val speedLabel: Color,
+    val speedMuted: Color,
+    val limitBackground: Color,
+    val limitBorder: Color,
+    val limitInk: Color,
+    val limitLabel: Color,
+    val limitMuted: Color,
+    val cornerRadius: Dp,
+    val badgeCornerRadius: Dp,
+    val telemetryFontFamily: FontFamily,
+    val warningInk: Color = HudSpeedOrangeText,
+    val dangerInk: Color = HudSpeedRedText
+)
+
+@Composable
+private fun rememberSpeedPlaqueThemeStyle(): SpeedPlaqueThemeStyle {
+    val settings by RadarAppState.settings.collectAsStateWithLifecycle()
+    val banditModeEnabled by RadarAppState.banditModeEnabled.collectAsStateWithLifecycle()
+    val colors = RadarTheme.colors
+    val theme = if (!banditModeEnabled) settings.fullUiTheme else FullUiTheme.OG
+    return remember(theme, colors) {
+        when (theme) {
+            FullUiTheme.OG -> SpeedPlaqueThemeStyle(
+                speedBackground = HudPlaqueLight,
+                speedBorderNormal = HudPlaqueLightBorder,
+                speedInk = HudPlaqueInk,
+                speedLabel = HudPlaqueSubInk,
+                speedMuted = HudPlaqueMutedInk,
+                limitBackground = HudPlaqueDark,
+                limitBorder = HudPlaqueDarkBorder,
+                limitInk = HudPlaqueLight,
+                limitLabel = HudPlaqueLightSub,
+                limitMuted = HudPlaqueLightMuted,
+                cornerRadius = 12.dp,
+                badgeCornerRadius = 6.dp,
+                telemetryFontFamily = MonoFontFamily
+            )
+            FullUiTheme.WAZE_STYLE -> SpeedPlaqueThemeStyle(
+                speedBackground = Color(0xFFF2FBFF),
+                speedBorderNormal = colors.accent,
+                speedInk = Color(0xFF17324A),
+                speedLabel = Color(0xFF49677A),
+                speedMuted = Color(0xFF668398),
+                limitBackground = Color(0xFF17324A),
+                limitBorder = colors.accent,
+                limitInk = Color(0xFFF8FCFF),
+                limitLabel = Color(0xFFBCEBFF),
+                limitMuted = Color(0xFF9CC9DE),
+                cornerRadius = colors.cardCornerRadius.coerceAtLeast(18.dp),
+                badgeCornerRadius = 14.dp,
+                telemetryFontFamily = DisplayFontFamily
+            )
+            FullUiTheme.GOOGLE_MAPS_STYLE -> SpeedPlaqueThemeStyle(
+                speedBackground = Color.White,
+                speedBorderNormal = colors.accent,
+                speedInk = Color(0xFF202124),
+                speedLabel = Color(0xFF5F6368),
+                speedMuted = Color(0xFF80868B),
+                limitBackground = colors.accent,
+                limitBorder = colors.accent,
+                limitInk = Color.White,
+                limitLabel = Color.White.copy(alpha = 0.88f),
+                limitMuted = Color.White.copy(alpha = 0.72f),
+                cornerRadius = colors.cardCornerRadius.coerceAtLeast(16.dp),
+                badgeCornerRadius = 16.dp,
+                telemetryFontFamily = FontFamily.SansSerif
+            )
+            FullUiTheme.APPLE_MAPS_STYLE -> SpeedPlaqueThemeStyle(
+                speedBackground = colors.card.copy(alpha = 0.88f),
+                speedBorderNormal = colors.outline.copy(alpha = 0.72f),
+                speedInk = colors.textPrimary,
+                speedLabel = colors.textSecondary,
+                speedMuted = colors.textMuted,
+                limitBackground = colors.cardElevated.copy(alpha = 0.86f),
+                limitBorder = colors.outline.copy(alpha = 0.62f),
+                limitInk = colors.textPrimary,
+                limitLabel = colors.textSecondary,
+                limitMuted = colors.textMuted,
+                cornerRadius = colors.cardCornerRadius,
+                badgeCornerRadius = (colors.cardCornerRadius.value / 2f).dp,
+                telemetryFontFamily = FontFamily.SansSerif,
+                warningInk = colors.warningAccent,
+                dangerInk = colors.dangerAccent
+            )
+            FullUiTheme.SIGNATURE -> SpeedPlaqueThemeStyle(
+                speedBackground = colors.accentContainer,
+                speedBorderNormal = colors.accent,
+                speedInk = colors.textPrimary,
+                speedLabel = colors.textSecondary,
+                speedMuted = colors.textMuted,
+                limitBackground = colors.canvas,
+                limitBorder = colors.accent.copy(alpha = 0.78f),
+                limitInk = colors.textPrimary,
+                limitLabel = colors.textSecondary,
+                limitMuted = colors.textMuted,
+                cornerRadius = 8.dp,
+                badgeCornerRadius = 4.dp,
+                telemetryFontFamily = MonoFontFamily,
+                warningInk = colors.warningAccent,
+                dangerInk = colors.dangerAccent
+            )
+        }
+    }
+}
+
 @Composable
 private fun SpeedAndLimitPlaquesRow(
     snapshot: HudGaugeSnapshot,
@@ -323,10 +435,11 @@ private fun SpeedAndLimitPlaquesRow(
     boxWidth: Dp,
     boxHeight: Dp
 ) {
+    val plaqueStyle = rememberSpeedPlaqueThemeStyle()
     val targetSpeedColor = when (snapshot.speedZone) {
-        SpeedZone.NORMAL -> HudPlaqueInk
-        SpeedZone.WARNING_ORANGE -> HudSpeedOrangeText
-        SpeedZone.DANGER_RED -> HudSpeedRedText
+        SpeedZone.NORMAL -> plaqueStyle.speedInk
+        SpeedZone.WARNING_ORANGE -> plaqueStyle.warningInk
+        SpeedZone.DANGER_RED -> plaqueStyle.dangerInk
     }
     val speedColor by animateColorAsState(
         targetValue = targetSpeedColor,
@@ -335,7 +448,7 @@ private fun SpeedAndLimitPlaquesRow(
     )
     val speedBoxBorder by animateColorAsState(
         targetValue = when (snapshot.speedZone) {
-            SpeedZone.NORMAL -> HudPlaqueLightBorder
+            SpeedZone.NORMAL -> plaqueStyle.speedBorderNormal
             SpeedZone.WARNING_ORANGE -> HudSpeedOrange
             SpeedZone.DANGER_RED -> LaserCrimson
         },
@@ -353,9 +466,9 @@ private fun SpeedAndLimitPlaquesRow(
             modifier = Modifier
                 .width(boxWidth)
                 .height(boxHeight)
-                .clip(RoundedCornerShape(12.dp))
-                .background(HudPlaqueLight)
-                .border(2.dp, speedBoxBorder, RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(plaqueStyle.cornerRadius))
+                .background(plaqueStyle.speedBackground)
+                .border(2.dp, speedBoxBorder, RoundedCornerShape(plaqueStyle.cornerRadius))
                 .padding(horizontal = 4.dp, vertical = 5.dp)
                 .testTag("hud_actual_speed_box"),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -366,11 +479,11 @@ private fun SpeedAndLimitPlaquesRow(
                 fontSize = if (compact) 8.sp else 9.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 0.7.sp,
-                color = HudPlaqueSubInk
+                color = plaqueStyle.speedLabel
             )
             Text(
                 text = String.format(Locale.US, "%02d", snapshot.actualSpeedMph),
-                fontFamily = MonoFontFamily,
+                fontFamily = plaqueStyle.telemetryFontFamily,
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = if (compact) 21.sp else 28.sp,
                 lineHeight = if (compact) 23.sp else 30.sp,
@@ -381,7 +494,7 @@ private fun SpeedAndLimitPlaquesRow(
                 text = "MPH",
                 fontSize = if (compact) 8.sp else 9.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = HudPlaqueMutedInk
+                color = plaqueStyle.speedMuted
             )
         }
 
@@ -390,9 +503,9 @@ private fun SpeedAndLimitPlaquesRow(
             modifier = Modifier
                 .width(boxWidth)
                 .height(boxHeight)
-                .clip(RoundedCornerShape(12.dp))
-                .background(HudPlaqueDark)
-                .border(1.5.dp, HudPlaqueDarkBorder, RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(plaqueStyle.cornerRadius))
+                .background(plaqueStyle.limitBackground)
+                .border(1.5.dp, plaqueStyle.limitBorder, RoundedCornerShape(plaqueStyle.cornerRadius))
                 .padding(horizontal = 4.dp, vertical = 5.dp)
                 .testTag("hud_speed_limit_box"),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -403,22 +516,22 @@ private fun SpeedAndLimitPlaquesRow(
                 fontSize = if (compact) 8.sp else 9.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 0.7.sp,
-                color = HudPlaqueLightSub
+                color = plaqueStyle.limitLabel
             )
             Text(
                 text = snapshot.speedLimitMph?.toString() ?: "--",
-                fontFamily = MonoFontFamily,
+                fontFamily = plaqueStyle.telemetryFontFamily,
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = if (compact) 21.sp else 28.sp,
                 lineHeight = if (compact) 23.sp else 30.sp,
-                color = HudPlaqueLight,
+                color = plaqueStyle.limitInk,
                 modifier = Modifier.testTag("hud_speed_limit_text")
             )
             Text(
                 text = if (snapshot.speedLimitMph != null) "MPH" else "N/A",
                 fontSize = if (compact) 8.sp else 9.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = HudPlaqueLightMuted
+                color = plaqueStyle.limitMuted
             )
         }
     }
@@ -433,6 +546,7 @@ private fun RadarIntensityArcGauge(
     compact: Boolean,
     onClick: (() -> Unit)? = null
 ) {
+    val plaqueStyle = rememberSpeedPlaqueThemeStyle()
     val disconnectRed = Color(0xFFEF4444)
     val pairedEmerald = Color(0xFF10B981)
     val mutedAmber = Color(0xFFF59E0B)
@@ -560,14 +674,14 @@ private fun RadarIntensityArcGauge(
                 else -> disconnectedStatusLabel
             }
             Surface(
-                shape = RoundedCornerShape(6.dp),
+                shape = RoundedCornerShape(plaqueStyle.badgeCornerRadius),
                 color = badgeBg,
                 border = BorderStroke(1.2.dp, badgeBorder),
                 modifier = Modifier.testTag("hud_r8_status_badge")
             ) {
                 Text(
                     text = badgeLabel,
-                    fontFamily = MonoFontFamily,
+                    fontFamily = plaqueStyle.telemetryFontFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = if (compact) 8.sp else 9.5.sp,
                     color = Color.White,
@@ -580,7 +694,7 @@ private fun RadarIntensityArcGauge(
                 text = activeRadar?.frequencyGhz?.takeIf { it > 0.0 }?.let {
                     String.format(Locale.US, "%.2fG", it)
                 } ?: if (snapshot.isR8Connected) snapshot.radarSubtitle else snapshot.radarTitle,
-                fontFamily = MonoFontFamily,
+                fontFamily = plaqueStyle.telemetryFontFamily,
                 fontWeight = FontWeight.Medium,
                 fontSize = if (compact) 7.5.sp else 8.5.sp,
                 color = if (!snapshot.isR8Connected && !snapshot.isRadarAlertActive) {

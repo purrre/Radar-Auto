@@ -2227,6 +2227,25 @@ open class TopRightAlertHudView(context: Context) : LinearLayout(context) {
         )
     }
 
+    protected fun effectiveFullUiTypefaceTheme(
+        fullUiTheme: com.example.state.FullUiTheme,
+        isBandit: Boolean
+    ): com.example.state.FullUiTheme =
+        if (!isBandit && fullUiTheme != com.example.state.FullUiTheme.OG) fullUiTheme else com.example.state.FullUiTheme.OG
+
+    private fun applyRadarFullUiTypefaces(theme: com.example.state.FullUiTheme) {
+        val catalog = com.example.theme.FullUiTypefaceCatalog
+        bogeyCountBadgeView.typeface = catalog.typeface(theme, com.example.theme.FullUiTypefaceRole.TELEMETRY)
+        primaryTitleView.typeface = catalog.typeface(theme, com.example.theme.FullUiTypefaceRole.TELEMETRY)
+        ioHitBadgeView.typeface = catalog.typeface(theme, com.example.theme.FullUiTypefaceRole.TELEMETRY)
+        confirmedThreatBadgeView.typeface = catalog.typeface(theme, com.example.theme.FullUiTypefaceRole.LABEL)
+        muteHintView.typeface = catalog.typeface(theme, com.example.theme.FullUiTypefaceRole.TELEMETRY)
+        moreBadgeView.typeface = catalog.typeface(theme, com.example.theme.FullUiTypefaceRole.TELEMETRY)
+        laserJammerStatusBadgeView.typeface = catalog.typeface(theme, com.example.theme.FullUiTypefaceRole.TELEMETRY)
+        laserGunLabelView.typeface = catalog.typeface(theme, com.example.theme.FullUiTypefaceRole.TELEMETRY)
+        laserJammerActionChipView.typeface = catalog.typeface(theme, com.example.theme.FullUiTypefaceRole.LABEL)
+    }
+
     open fun refreshTheme(isNight: Boolean) {
         val fullUiTheme = com.example.state.RadarAppState.settings.value.fullUiTheme
         val isBandit = com.example.state.RadarAppState.banditModeEnabled.value
@@ -2236,6 +2255,7 @@ open class TopRightAlertHudView(context: Context) : LinearLayout(context) {
         ) return
         lastFullUiTheme = fullUiTheme
         lastIsBanditMode = isBandit
+        applyRadarFullUiTypefaces(effectiveFullUiTypefaceTheme(fullUiTheme, isBandit))
         applyRadarCardStyling(isNight = isNight)
         if (lastBogeys.isNotEmpty()) {
             val primary = lastBogeys.first()
@@ -3117,6 +3137,15 @@ class TopLeftWazeHazardHudView(context: Context) : TopRightAlertHudView(context)
         )
     }
 
+    private fun applyWazeFullUiTypefaces(theme: com.example.state.FullUiTheme) {
+        val catalog = com.example.theme.FullUiTypefaceCatalog
+        wazeBadgeView.typeface = catalog.typeface(theme, com.example.theme.FullUiTypefaceRole.TELEMETRY)
+        wazeTitleView.typeface = catalog.typeface(theme, com.example.theme.FullUiTypefaceRole.EMPHASIS)
+        wazeSubtitleView.typeface = catalog.typeface(theme, com.example.theme.FullUiTypefaceRole.PRIMARY)
+        wazeMoreBadgeView.typeface = catalog.typeface(theme, com.example.theme.FullUiTypefaceRole.TELEMETRY)
+        wazeMuteHintView.typeface = catalog.typeface(theme, com.example.theme.FullUiTypefaceRole.LABEL)
+    }
+
     override fun refreshTheme(isNight: Boolean) {
         val fullUiTheme = com.example.state.RadarAppState.settings.value.fullUiTheme
         val isBandit = com.example.state.RadarAppState.banditModeEnabled.value
@@ -3126,6 +3155,7 @@ class TopLeftWazeHazardHudView(context: Context) : TopRightAlertHudView(context)
         ) return
         lastWazeFullUiTheme = fullUiTheme
         lastWazeBanditMode = isBandit
+        applyWazeFullUiTypefaces(effectiveFullUiTypefaceTheme(fullUiTheme, isBandit))
         applyWazeStyling(
             isNight = isNight,
             category = lastWazeCategory,

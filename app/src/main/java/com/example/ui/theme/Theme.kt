@@ -474,16 +474,7 @@ fun RadarHudTheme(
     }
     val typography = remember(runtimeTheme, fullUiTheme) {
         when {
-            !runtimeTheme.isBanditOverride && runtimeTheme.isFullUiThemeActive -> when (fullUiTheme) {
-                FullUiTheme.WAZE_STYLE,
-                FullUiTheme.GOOGLE_MAPS_STYLE,
-                FullUiTheme.APPLE_MAPS_STYLE -> buildCockpitTypography(
-                    headerFont = ThemeFontFamily.INTER,
-                    telemetryFont = ThemeFontFamily.INTER
-                )
-                FullUiTheme.SIGNATURE,
-                FullUiTheme.OG -> RadarHudTypography
-            }
+            !runtimeTheme.isBanditOverride && runtimeTheme.isFullUiThemeActive -> buildFullUiTypography(fullUiTheme)
             !runtimeTheme.isBanditOverride && runtimeTheme.isCustomOrNonDefaultActive -> {
                 buildCockpitTypography(
                     headerFont = runtimeTheme.spec.ui.headerFont,
