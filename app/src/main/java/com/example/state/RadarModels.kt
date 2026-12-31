@@ -985,6 +985,10 @@ data class RadarHudSettings(
     val showAltitudeInStatusPill: Boolean = false,
     val speedCameraAlertsEnabled: Boolean = true,
     val redLightCameraAlertsEnabled: Boolean = true,
+    val showAlprCamerasEnabled: Boolean = true,
+    val alprCameraAlertsEnabled: Boolean = true,
+    val alprCameraAlertRadiusMeters: Int = DEFAULT_ALPR_CAMERA_ALERT_RADIUS_METERS,
+    val alprCameraBeepEnabled: Boolean = false,
     val cameraDownloadRadiusMi: Int = DEFAULT_CAMERA_DOWNLOAD_RADIUS_MI,
     val cameraWeeklyWifiAutoRefreshEnabled: Boolean = true,
     val overpassEndpointUrl: String = "",
@@ -1072,6 +1076,9 @@ data class RadarHudSettings(
 
     val clampedCameraDownloadRadiusMi: Int
         get() = normalizeCameraDownloadRadiusMi(cameraDownloadRadiusMi)
+
+    val clampedAlprCameraAlertRadiusMeters: Int
+        get() = normalizeAlprCameraAlertRadiusMeters(alprCameraAlertRadiusMeters)
 
     val clampedRoadControlDownloadRadiusMi: Int
         get() = com.example.service.sanitizeRoadControlRadiusMi(roadControlDownloadRadiusMi)
@@ -1202,6 +1209,19 @@ data class RadarHudSettings(
 
         const val DEFAULT_CAMERA_DOWNLOAD_RADIUS_MI: Int = 25
         val ALLOWED_CAMERA_DOWNLOAD_RADII_MI: List<Int> = listOf(10, 15, 25)
+
+        const val DEFAULT_ALPR_CAMERA_ALERT_RADIUS_METERS: Int = 800
+        val ALLOWED_ALPR_CAMERA_ALERT_RADII_METERS: List<Int> = listOf(400, 800, 1200)
+
+        fun normalizeAlprCameraAlertRadiusMeters(radiusMeters: Int): Int = when (radiusMeters) {
+            400, 800, 1200 -> radiusMeters
+            else -> when {
+                radiusMeters <= 0 -> DEFAULT_ALPR_CAMERA_ALERT_RADIUS_METERS
+                radiusMeters < 600 -> 400
+                radiusMeters < 1000 -> 800
+                else -> 1200
+            }
+        }
 
         fun normalizeCameraDownloadRadiusMi(radiusMi: Int): Int = when (radiusMi) {
             10, 15, 25 -> radiusMi

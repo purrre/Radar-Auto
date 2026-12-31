@@ -1044,6 +1044,12 @@ object RadarAppState {
     private val _activeCameraAlert = MutableStateFlow<ActiveCameraAlert?>(null)
     val activeCameraAlert: StateFlow<ActiveCameraAlert?> = _activeCameraAlert.asStateFlow()
 
+    private val _alprCameras = MutableStateFlow<List<AlprCamera>>(emptyList())
+    val alprCameras: StateFlow<List<AlprCamera>> = _alprCameras.asStateFlow()
+
+    private val _activeAlprCameraAlert = MutableStateFlow<ActiveAlprCameraAlert?>(null)
+    val activeAlprCameraAlert: StateFlow<ActiveAlprCameraAlert?> = _activeAlprCameraAlert.asStateFlow()
+
     private val _promotedRlcCameras = MutableStateFlow<List<TrafficCamera>>(emptyList())
     val promotedRlcCameras: StateFlow<List<TrafficCamera>> = _promotedRlcCameras.asStateFlow()
 
@@ -1330,6 +1336,12 @@ object RadarAppState {
 
     private val _activeCameraAlertLiveData = MutableLiveData<ActiveCameraAlert?>(null)
     val activeCameraAlertLiveData: LiveData<ActiveCameraAlert?> = _activeCameraAlertLiveData
+
+    private val _alprCamerasLiveData = MutableLiveData<List<AlprCamera>>(emptyList())
+    val alprCamerasLiveData: LiveData<List<AlprCamera>> = _alprCamerasLiveData
+
+    private val _activeAlprCameraAlertLiveData = MutableLiveData<ActiveAlprCameraAlert?>(null)
+    val activeAlprCameraAlertLiveData: LiveData<ActiveAlprCameraAlert?> = _activeAlprCameraAlertLiveData
 
     private val _promotedRlcCamerasLiveData = MutableLiveData<List<TrafficCamera>>(emptyList())
     val promotedRlcCamerasLiveData: LiveData<List<TrafficCamera>> = _promotedRlcCamerasLiveData
@@ -6147,6 +6159,10 @@ object RadarAppState {
         _trafficCamerasLiveData.setOrPost(emptyList())
         _activeCameraAlert.value = null
         _activeCameraAlertLiveData.setOrPost(null)
+        _alprCameras.value = emptyList()
+        _alprCamerasLiveData.setOrPost(emptyList())
+        _activeAlprCameraAlert.value = null
+        _activeAlprCameraAlertLiveData.setOrPost(null)
         _corroboratedRlcPillActive.value = false
         _corroboratedRlcPillActiveLiveData.setOrPost(false)
         TrafficCameraRepository.promotedRlcCamerasProvider = { _promotedRlcCameras.value }
@@ -6490,6 +6506,18 @@ object RadarAppState {
         if (_activeCameraAlert.value == alert) return
         _activeCameraAlert.value = alert
         _activeCameraAlertLiveData.setOrPost(alert)
+    }
+
+    fun updateAlprCameras(cameras: List<AlprCamera>) {
+        if (_alprCameras.value == cameras) return
+        _alprCameras.value = cameras
+        _alprCamerasLiveData.setOrPost(cameras)
+    }
+
+    fun updateActiveAlprCameraAlert(alert: ActiveAlprCameraAlert?) {
+        if (_activeAlprCameraAlert.value == alert) return
+        _activeAlprCameraAlert.value = alert
+        _activeAlprCameraAlertLiveData.setOrPost(alert)
     }
 
     fun updatePromotedRlcCameras(cameras: List<TrafficCamera>) {
