@@ -38,6 +38,7 @@ class AutoQuickReportButtonView(context: Context) : LinearLayout(context) {
     private val labelView: TextView
     private var lastIsNight: Boolean? = null
     private var lastIsBanditMode: Boolean? = null
+    private var lastRuntimeThemeSignature: String? = null
     private var isCompactLowDpiMode: Boolean = false
 
     val isCompactLowDpi: Boolean get() = isCompactLowDpiMode
@@ -94,16 +95,32 @@ class AutoQuickReportButtonView(context: Context) : LinearLayout(context) {
 
     fun applyTheme(isNight: Boolean) {
         val isBandit = com.example.state.RadarAppState.banditModeEnabled.value
-        if (lastIsNight == isNight && lastIsBanditMode == isBandit) return
+        val runtimeTheme = com.example.theme.RuntimeThemeResolver.current()
+        if (lastIsNight == isNight &&
+            lastIsBanditMode == isBandit &&
+            lastRuntimeThemeSignature == runtimeTheme.signature
+        ) return
         lastIsNight = isNight
         lastIsBanditMode = isBandit
+        lastRuntimeThemeSignature = runtimeTheme.signature
+        val fullUiTokens = if (runtimeTheme.isFullUiThemeActive && !isBandit) {
+            com.example.theme.FullUiThemeCatalog.tokens(runtimeTheme.fullUiTheme, isNight)
+        } else {
+            null
+        }
         val banditGold = Color.rgb(212, 175, 55)         // #D4AF37
         val banditGlossBlack = Color.argb(244, 9, 9, 11) // #09090B
+        bgDrawable.cornerRadius = dp((fullUiTokens?.controlCornerRadiusDp ?: 14).toFloat()).toFloat()
         when {
             isBandit -> {
                 bgDrawable.setColor(banditGlossBlack)
                 bgDrawable.setStroke(dp(2.5f).coerceAtLeast(1), banditGold)
                 labelView.setTextColor(banditGold)
+            }
+            fullUiTokens != null -> {
+                bgDrawable.setColor(fullUiTokens.hudSurfaceArgb)
+                bgDrawable.setStroke(dp(fullUiTokens.cardBorderWidthDp).coerceAtLeast(1), fullUiTokens.accentArgb)
+                labelView.setTextColor(fullUiTokens.textPrimaryArgb)
             }
             isNight -> {
                 bgDrawable.setColor(Color.argb(236, 15, 23, 42))
@@ -175,6 +192,7 @@ class AutoIncidentReportOverlayView(context: Context) : LinearLayout(context) {
     private val cancelButtonView: TextView
     private var lastIsNight: Boolean? = null
     private var lastIsBanditMode: Boolean? = null
+    private var lastRuntimeThemeSignature: String? = null
 
     val optionCount: Int get() = optionViews.size
 
@@ -260,11 +278,27 @@ class AutoIncidentReportOverlayView(context: Context) : LinearLayout(context) {
 
     fun applyTheme(isNight: Boolean) {
         val isBandit = com.example.state.RadarAppState.banditModeEnabled.value
-        if (lastIsNight == isNight && lastIsBanditMode == isBandit) return
+        val runtimeTheme = com.example.theme.RuntimeThemeResolver.current()
+        if (lastIsNight == isNight &&
+            lastIsBanditMode == isBandit &&
+            lastRuntimeThemeSignature == runtimeTheme.signature
+        ) return
         lastIsNight = isNight
         lastIsBanditMode = isBandit
+        lastRuntimeThemeSignature = runtimeTheme.signature
+        val fullUiTokens = if (runtimeTheme.isFullUiThemeActive && !isBandit) {
+            com.example.theme.FullUiThemeCatalog.tokens(runtimeTheme.fullUiTheme, isNight)
+        } else {
+            null
+        }
         val banditGold = Color.rgb(212, 175, 55)         // #D4AF37
         val banditGlossBlack = Color.argb(246, 9, 9, 11) // #09090B
+        cardBackgroundDrawable.cornerRadius = dp((fullUiTokens?.cardCornerRadiusDp ?: 18).toFloat()).toFloat()
+        cancelBackgroundDrawable.cornerRadius = dp((fullUiTokens?.controlCornerRadiusDp ?: 12).toFloat()).toFloat()
+        optionViews.forEach { (_, tile) ->
+            (tile.background as? GradientDrawable)?.cornerRadius =
+                dp((fullUiTokens?.controlCornerRadiusDp ?: 13).toFloat()).toFloat()
+        }
         when {
             isBandit -> {
                 cardBackgroundDrawable.setColor(banditGlossBlack)
@@ -273,6 +307,14 @@ class AutoIncidentReportOverlayView(context: Context) : LinearLayout(context) {
                 cancelBackgroundDrawable.setColor(Color.rgb(20, 20, 23))
                 cancelBackgroundDrawable.setStroke(dp(1.2f).coerceAtLeast(1), banditGold)
                 cancelButtonView.setTextColor(banditGold)
+            }
+            fullUiTokens != null -> {
+                cardBackgroundDrawable.setColor(fullUiTokens.hudSurfaceArgb)
+                cardBackgroundDrawable.setStroke(dp(fullUiTokens.cardBorderWidthDp).coerceAtLeast(1), fullUiTokens.hudStrokeArgb)
+                headerView.setTextColor(fullUiTokens.accentArgb)
+                cancelBackgroundDrawable.setColor(fullUiTokens.hudInnerSurfaceArgb)
+                cancelBackgroundDrawable.setStroke(dp(1f).coerceAtLeast(1), fullUiTokens.outlineArgb)
+                cancelButtonView.setTextColor(fullUiTokens.textPrimaryArgb)
             }
             isNight -> {
                 cardBackgroundDrawable.setColor(Color.argb(246, 11, 17, 30))

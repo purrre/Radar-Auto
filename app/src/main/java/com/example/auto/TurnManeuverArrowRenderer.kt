@@ -386,10 +386,17 @@ internal object TurnManeuverArrowRenderer {
         forceRefresh: Boolean = false
     ) {
         val isBandit = com.example.state.RadarAppState.banditModeEnabled.value
+        val runtimeTheme = com.example.theme.RuntimeThemeResolver.current()
+        val fullUiTokens = if (runtimeTheme.isFullUiThemeActive) {
+            com.example.theme.FullUiThemeCatalog.tokens(runtimeTheme.fullUiTheme, isNight)
+        } else {
+            null
+        }
         val effectiveNight = isNight || isBandit
         if (!forceRefresh &&
             host.lastIsNight == isNight &&
             host.lastIsBanditMode == isBandit &&
+            host.lastRuntimeThemeSignature == runtimeTheme.signature &&
             host.lastIsImminent == imminent &&
             host.lastRecalculating == recalculating
         ) {
@@ -397,6 +404,7 @@ internal object TurnManeuverArrowRenderer {
         }
         host.lastIsNight = isNight
         host.lastIsBanditMode = isBandit
+        host.lastRuntimeThemeSignature = runtimeTheme.signature
         host.lastIsImminent = imminent
         host.lastRecalculating = recalculating
 
@@ -406,15 +414,20 @@ internal object TurnManeuverArrowRenderer {
         val accentBorder = when {
             recalculating || imminent -> TurnManeuverHudView.CLOSE_APPROACH_AMBER_ARGB // #F59E0B
             isBandit -> banditGold                                                     // #D4AF37
+            fullUiTokens != null -> fullUiTokens.accentArgb
             isNight -> TurnManeuverHudView.NORMAL_TURN_CYAN_ARGB                       // #00E5FF
             else -> Color.rgb(3, 105, 161)
         }
 
         when {
             isBandit -> host.cardBackgroundDrawable.setColor(banditGlossBlack)
+            fullUiTokens != null -> host.cardBackgroundDrawable.setColor(fullUiTokens.hudSurfaceArgb)
             isNight -> host.cardBackgroundDrawable.setColor(Color.argb(238, 11, 17, 30))
             else -> host.cardBackgroundDrawable.setColor(Color.argb(246, 248, 250, 252))
         }
+        host.cardBackgroundDrawable.cornerRadius = host.dp(
+            (fullUiTokens?.cardCornerRadiusDp ?: 16).toFloat()
+        ).toFloat()
         val strokeDp = when {
             isBandit -> 2.5f
             imminent || recalculating -> 2.2f
@@ -428,6 +441,7 @@ internal object TurnManeuverArrowRenderer {
         val badgeColor = when {
             recalculating || imminent -> Color.rgb(194, 94, 0)
             isBandit -> Color.rgb(66, 52, 14)
+            fullUiTokens != null -> fullUiTokens.accentContainerArgb
             isNight -> Color.rgb(3, 105, 161)
             else -> Color.rgb(15, 23, 42)
         }
@@ -439,11 +453,12 @@ internal object TurnManeuverArrowRenderer {
             host.actionView.setTextColor(banditGold)
         } else {
             host.actionBadgeDrawable.setStroke(0, Color.TRANSPARENT)
-            host.actionView.setTextColor(Color.WHITE)
+            host.actionView.setTextColor(fullUiTokens?.onAccentContainerArgb ?: Color.WHITE)
         }
         host.etaBadgeDrawable.setColor(
             when {
                 isBandit -> Color.argb(230, 20, 20, 23)
+                fullUiTokens != null -> fullUiTokens.hudInnerSurfaceArgb
                 isNight -> Color.argb(215, 18, 32, 50)
                 else -> Color.rgb(226, 238, 235)
             }
@@ -452,6 +467,7 @@ internal object TurnManeuverArrowRenderer {
             host.dp(1f).coerceAtLeast(1),
             when {
                 isBandit -> Color.argb(175, 212, 175, 55)
+                fullUiTokens != null -> com.example.theme.FullUiThemeCatalog.withAlpha(fullUiTokens.accentArgb, 120)
                 isNight -> Color.argb(120, 110, 231, 183)
                 else -> Color.argb(120, 4, 120, 87)
             }
@@ -459,6 +475,7 @@ internal object TurnManeuverArrowRenderer {
         host.etaDividerView.setBackgroundColor(
             when {
                 isBandit -> Color.argb(120, 212, 175, 55)
+                fullUiTokens != null -> com.example.theme.FullUiThemeCatalog.withAlpha(fullUiTokens.dividerArgb, 110)
                 isNight -> Color.argb(85, 148, 163, 184)
                 else -> Color.argb(95, 100, 116, 139)
             }
@@ -466,6 +483,7 @@ internal object TurnManeuverArrowRenderer {
         host.etaView.setTextColor(
             when {
                 isBandit -> banditGold
+                fullUiTokens != null -> fullUiTokens.accentArgb
                 isNight -> Color.rgb(110, 231, 183)
                 else -> Color.rgb(4, 120, 87)
             }
@@ -473,6 +491,7 @@ internal object TurnManeuverArrowRenderer {
         host.etaRemainingDistanceView.setTextColor(
             when {
                 isBandit -> Color.rgb(229, 216, 176)
+                fullUiTokens != null -> fullUiTokens.textSecondaryArgb
                 isNight -> Color.rgb(203, 213, 225)
                 else -> Color.rgb(51, 65, 85)
             }
@@ -483,6 +502,7 @@ internal object TurnManeuverArrowRenderer {
                 imminent && effectiveNight -> TurnManeuverHudView.CLOSE_APPROACH_AMBER_ARGB
                 imminent && !effectiveNight -> Color.rgb(180, 83, 9)
                 isBandit -> banditGold
+                fullUiTokens != null -> fullUiTokens.textPrimaryArgb
                 isNight -> Color.WHITE
                 else -> Color.rgb(15, 23, 42)
             }
@@ -490,24 +510,27 @@ internal object TurnManeuverArrowRenderer {
         host.roadView.setTextColor(
             when {
                 isBandit -> Color.rgb(229, 216, 176)
+                fullUiTokens != null -> fullUiTokens.textSecondaryArgb
                 isNight -> Color.rgb(203, 213, 225)
                 else -> Color.rgb(51, 65, 85)
             }
         )
-        host.currentRoadNameView.setTextColor(if (effectiveNight) Color.WHITE else Color.rgb(15, 23, 42))
+        host.currentRoadNameView.setTextColor(fullUiTokens?.textPrimaryArgb ?: if (effectiveNight) Color.WHITE else Color.rgb(15, 23, 42))
         host.nowTravelingView.setTextColor(
             when {
                 isBandit -> banditGold
+                fullUiTokens != null -> fullUiTokens.accentArgb
                 isNight -> Color.rgb(125, 211, 252)
                 else -> Color.rgb(3, 105, 161)
             }
         )
 
         // Free-Drive Status Card colors
-        host.freeDriveStreetView.setTextColor(if (effectiveNight) Color.WHITE else Color.rgb(15, 23, 42))
+        host.freeDriveStreetView.setTextColor(fullUiTokens?.textPrimaryArgb ?: if (effectiveNight) Color.WHITE else Color.rgb(15, 23, 42))
         host.freeDriveCityStateView.setTextColor(
             when {
                 isBandit -> Color.rgb(229, 216, 176)
+                fullUiTokens != null -> fullUiTokens.textSecondaryArgb
                 isNight -> Color.rgb(148, 163, 184)
                 else -> Color.rgb(71, 85, 105)
             }
@@ -515,6 +538,7 @@ internal object TurnManeuverArrowRenderer {
         host.freeDriveAltitudeWeatherView.setTextColor(
             when {
                 isBandit -> banditGold
+                fullUiTokens != null -> fullUiTokens.accentArgb
                 isNight -> Color.rgb(125, 211, 252)
                 else -> Color.rgb(3, 105, 161)
             }
@@ -522,6 +546,7 @@ internal object TurnManeuverArrowRenderer {
         host.freeDriveHeadingBadgeDrawable.setColor(
             when {
                 isBandit -> Color.rgb(43, 34, 10)
+                fullUiTokens != null -> fullUiTokens.accentContainerArgb
                 isNight -> Color.rgb(18, 33, 54)
                 else -> Color.rgb(224, 242, 254)
             }
@@ -530,6 +555,7 @@ internal object TurnManeuverArrowRenderer {
             host.dp(1.2f).coerceAtLeast(1),
             when {
                 isBandit -> banditGold
+                fullUiTokens != null -> fullUiTokens.accentArgb
                 isNight -> TurnManeuverHudView.NORMAL_TURN_CYAN_ARGB
                 else -> Color.rgb(2, 132, 199)
             }
@@ -537,6 +563,7 @@ internal object TurnManeuverArrowRenderer {
         host.freeDriveHeadingBadgeView.setTextColor(
             when {
                 isBandit -> banditGold
+                fullUiTokens != null -> fullUiTokens.accentArgb
                 isNight -> TurnManeuverHudView.NORMAL_TURN_CYAN_ARGB
                 else -> Color.rgb(3, 105, 161)
             }
@@ -564,11 +591,13 @@ internal object TurnManeuverArrowRenderer {
         val arrowTint = when {
             recalculating || imminent -> TurnManeuverHudView.CLOSE_APPROACH_AMBER_ARGB // #F59E0B
             isBandit -> banditGold                                                     // #D4AF37
+            fullUiTokens != null -> fullUiTokens.accentArgb
             else -> TurnManeuverHudView.NORMAL_TURN_CYAN_ARGB                          // #00E5FF
         }
         val arrowBg = when {
             recalculating || imminent -> if (effectiveNight) Color.rgb(48, 28, 8) else Color.rgb(36, 22, 8)
             isBandit -> Color.rgb(20, 20, 23)
+            fullUiTokens != null -> fullUiTokens.hudInnerSurfaceArgb
             isNight -> Color.rgb(22, 33, 52)
             else -> Color.rgb(15, 23, 42)
         }
@@ -604,19 +633,36 @@ internal object TurnManeuverArrowRenderer {
         val padH = (if (lanes.size >= 4) 3f else 4f) * density
         val cornerRadius = 7f * density
 
-        bgPaint.color = if (isNight) Color.argb(215, 18, 29, 48) else Color.argb(235, 226, 232, 240)
+        val isBanditMode = com.example.state.RadarAppState.banditModeEnabled.value
+        val fullUiTheme = if (isBanditMode) {
+            com.example.state.FullUiTheme.OG
+        } else {
+            com.example.state.RadarAppState.settings.value.fullUiTheme
+        }
+        val fullUiTokens = if (fullUiTheme != com.example.state.FullUiTheme.OG) {
+            com.example.theme.FullUiThemeCatalog.tokens(fullUiTheme, isNight)
+        } else {
+            null
+        }
+        bgPaint.color = fullUiTokens?.hudInnerSurfaceArgb
+            ?: if (isNight) Color.argb(215, 18, 29, 48) else Color.argb(235, 226, 232, 240)
         scratchRect.set(0f, 0f, w, h)
         canvas.drawRoundRect(scratchRect, cornerRadius, cornerRadius, bgPaint)
 
         val slotW = (w - padH * 2f) / lanes.size
-        dividerPaint.color = if (isNight) Color.argb(80, 148, 163, 184) else Color.argb(95, 100, 116, 139)
+        dividerPaint.color = fullUiTokens?.let {
+            com.example.theme.FullUiThemeCatalog.withAlpha(it.dividerArgb, 100)
+        } ?: if (isNight) Color.argb(80, 148, 163, 184) else Color.argb(95, 100, 116, 139)
 
         val activeColor = when {
             imminent -> TurnManeuverHudView.CLOSE_APPROACH_AMBER_ARGB
+            fullUiTokens != null -> fullUiTokens.accentArgb
             isNight -> TurnManeuverHudView.NORMAL_TURN_CYAN_ARGB
             else -> Color.rgb(3, 105, 161)
         }
-        val dimColor = if (isNight) Color.argb(185, 186, 200, 220) else Color.argb(180, 71, 85, 105)
+        val dimColor = fullUiTokens?.let {
+            com.example.theme.FullUiThemeCatalog.withAlpha(it.textMutedArgb, 185)
+        } ?: if (isNight) Color.argb(185, 186, 200, 220) else Color.argb(180, 71, 85, 105)
 
         for (idx in 0 until lanes.size) {
             val lane = lanes[idx]

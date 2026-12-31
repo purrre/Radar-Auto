@@ -237,9 +237,15 @@ class TelemetryGaugeCanvasRenderer(
 
         val runtimeTheme = RuntimeThemeResolver.current()
         val isBandit = runtimeTheme.isBanditOverride
+        val fullUiTokens = if (runtimeTheme.isFullUiThemeActive && !isBandit) {
+            com.example.theme.FullUiThemeCatalog.tokens(runtimeTheme.fullUiTheme, isNight)
+        } else {
+            null
+        }
         val accentRgb = when {
             isBandit -> Color.rgb(212, 175, 55) // #D4AF37 Bandit Gold
-            runtimeTheme.isCustomOrNonDefaultActive ->
+            fullUiTokens != null -> fullUiTokens.accentArgb
+            (runtimeTheme.isCustomOrNonDefaultActive || runtimeTheme.isFullUiThemeActive) ->
                 adaptGaugeAccentForMode(runtimeTheme.gForceTrailArgb, isNight)
             isNight -> Color.rgb(56, 189, 248)
             else -> Color.rgb(2, 132, 199)
@@ -748,9 +754,20 @@ class TelemetryGaugeCanvasRenderer(
         val plotH = (plotB - plotT).coerceAtLeast(4f * density)
 
         val runtimeTheme = RuntimeThemeResolver.current()
+        val fullUiTokens = if (runtimeTheme.isFullUiThemeActive && !runtimeTheme.isBanditOverride) {
+            com.example.theme.FullUiThemeCatalog.tokens(runtimeTheme.fullUiTheme, isNight)
+        } else {
+            null
+        }
         val lineColor: Int
         val fillColor: Int
-        if (!runtimeTheme.isBanditOverride && runtimeTheme.isCustomOrNonDefaultActive) {
+        if (fullUiTokens != null) {
+            lineColor = fullUiTokens.accentArgb
+            fillColor = com.example.theme.FullUiThemeCatalog.withAlpha(
+                fullUiTokens.accentArgb,
+                if (isNight) 62 else 46
+            )
+        } else if (!runtimeTheme.isBanditOverride && (runtimeTheme.isCustomOrNonDefaultActive || runtimeTheme.isFullUiThemeActive)) {
             lineColor = adaptGaugeAccentForMode(runtimeTheme.altimeterLineArgb, isNight)
             val rawFill = runtimeTheme.altimeterFillArgb
             val fillAlpha = Color.alpha(rawFill).let { a ->

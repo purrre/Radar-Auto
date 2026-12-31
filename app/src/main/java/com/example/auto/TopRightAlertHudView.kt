@@ -466,6 +466,8 @@ open class TopRightAlertHudView(context: Context) : LinearLayout(context) {
     protected var compactHeightEnabled: Boolean = false
     protected var topHudFontScaleValue: Float = AutoHudTextFit.STANDARD_TEXT_SCALE
     private var lastIsNight: Boolean = true
+    private var lastFullUiTheme: com.example.state.FullUiTheme = com.example.state.FullUiTheme.OG
+    private var lastIsBanditMode: Boolean? = null
     private var lastIsCritical: Boolean = false
     private var lastIsSilent: Boolean = false
     private var lastIsGhostTail: Boolean = false
@@ -2226,7 +2228,14 @@ open class TopRightAlertHudView(context: Context) : LinearLayout(context) {
     }
 
     open fun refreshTheme(isNight: Boolean) {
-        if (lastIsNight == isNight) return
+        val fullUiTheme = com.example.state.RadarAppState.settings.value.fullUiTheme
+        val isBandit = com.example.state.RadarAppState.banditModeEnabled.value
+        if (lastIsNight == isNight &&
+            lastFullUiTheme == fullUiTheme &&
+            lastIsBanditMode == isBandit
+        ) return
+        lastFullUiTheme = fullUiTheme
+        lastIsBanditMode = isBandit
         applyRadarCardStyling(isNight = isNight)
         if (lastBogeys.isNotEmpty()) {
             val primary = lastBogeys.first()
@@ -2277,6 +2286,16 @@ open class TopRightAlertHudView(context: Context) : LinearLayout(context) {
         val effectiveNight = isNight || isBandit
         val banditGold = Color.rgb(212, 175, 55)         // #D4AF37
         val banditGlossBlack = Color.argb(246, 9, 9, 11) // #09090B
+        val fullUiTokens = if (!isBandit) {
+            val fullTheme = com.example.state.RadarAppState.settings.value.fullUiTheme
+            if (fullTheme != com.example.state.FullUiTheme.OG) {
+                com.example.theme.FullUiThemeCatalog.tokens(fullTheme, isNight)
+            } else {
+                null
+            }
+        } else {
+            null
+        }
         val pulseAmberPhase = !staticHighContrastWhileMoving && lastIsGhostTail && (lastGhostRemainingSec % 2 == 1)
 
         val displayedJammerState = resolveDisplayedLaserJammerState()
@@ -2300,8 +2319,13 @@ open class TopRightAlertHudView(context: Context) : LinearLayout(context) {
             lastPrimaryBand == RadarBand.K || lastPrimaryBand == RadarBand.MRCD ->
                 Color.rgb(245, 158, 11)
             isBandit -> banditGold
+            fullUiTokens != null -> fullUiTokens.accentArgb
             else -> Color.rgb(56, 189, 248)
         }
+
+        cardBackgroundDrawable.cornerRadius = dp(
+            (fullUiTokens?.cardCornerRadiusDp ?: 14).toFloat()
+        ).toFloat()
 
         if (isBandit) {
             cardBackgroundDrawable.setColor(banditGlossBlack)
@@ -2317,28 +2341,54 @@ open class TopRightAlertHudView(context: Context) : LinearLayout(context) {
                 isJammerReceiveOnly -> Color.argb(242, 15, 23, 42)
                 lastIsGhostTail -> Color.argb(244, 42, 16, 14)
                 lastIsCritical && !lastIsSilent -> Color.argb(244, 34, 10, 16)
+                fullUiTokens != null -> fullUiTokens.hudSurfaceArgb
                 else -> Color.argb(242, 11, 17, 30)
             }
             cardBackgroundDrawable.setColor(bg)
-            primaryTitleView.setTextColor(if (isJammerReceiveOnly) Color.rgb(203, 213, 225) else Color.WHITE)
-            secondaryDividerView.setBackgroundColor(Color.argb(90, 148, 163, 184))
-            moreBadgeDrawable.setColor(Color.rgb(30, 41, 59))
-            moreBadgeDrawable.setStroke(dp(1f).coerceAtLeast(1), Color.rgb(71, 85, 105))
-            moreBadgeView.setTextColor(Color.rgb(226, 232, 240))
+            primaryTitleView.setTextColor(
+                if (isJammerReceiveOnly) {
+                    fullUiTokens?.textSecondaryArgb ?: Color.rgb(203, 213, 225)
+                } else {
+                    fullUiTokens?.textPrimaryArgb ?: Color.WHITE
+                }
+            )
+            secondaryDividerView.setBackgroundColor(
+                fullUiTokens?.let { com.example.theme.FullUiThemeCatalog.withAlpha(it.dividerArgb, 105) }
+                    ?: Color.argb(90, 148, 163, 184)
+            )
+            moreBadgeDrawable.setColor(fullUiTokens?.hudInnerSurfaceArgb ?: Color.rgb(30, 41, 59))
+            moreBadgeDrawable.setStroke(
+                dp(1f).coerceAtLeast(1),
+                fullUiTokens?.outlineArgb ?: Color.rgb(71, 85, 105)
+            )
+            moreBadgeView.setTextColor(fullUiTokens?.textPrimaryArgb ?: Color.rgb(226, 232, 240))
         } else {
             val bg = when {
                 isJammingActive -> Color.argb(250, 254, 242, 242)
                 isJammerDisarmed -> Color.argb(250, 255, 251, 235)
                 isJammerReceiveOnly -> Color.argb(248, 241, 245, 249)
                 lastIsGhostTail -> Color.argb(250, 255, 247, 237)
+                fullUiTokens != null -> fullUiTokens.hudSurfaceArgb
                 else -> Color.argb(248, 248, 250, 252)
             }
             cardBackgroundDrawable.setColor(bg)
-            primaryTitleView.setTextColor(if (isJammerReceiveOnly) Color.rgb(51, 65, 85) else Color.rgb(15, 23, 42))
-            secondaryDividerView.setBackgroundColor(Color.argb(90, 71, 85, 105))
-            moreBadgeDrawable.setColor(Color.rgb(226, 232, 240))
-            moreBadgeDrawable.setStroke(dp(1f).coerceAtLeast(1), Color.rgb(100, 116, 139))
-            moreBadgeView.setTextColor(Color.rgb(15, 23, 42))
+            primaryTitleView.setTextColor(
+                if (isJammerReceiveOnly) {
+                    fullUiTokens?.textSecondaryArgb ?: Color.rgb(51, 65, 85)
+                } else {
+                    fullUiTokens?.textPrimaryArgb ?: Color.rgb(15, 23, 42)
+                }
+            )
+            secondaryDividerView.setBackgroundColor(
+                fullUiTokens?.let { com.example.theme.FullUiThemeCatalog.withAlpha(it.dividerArgb, 110) }
+                    ?: Color.argb(90, 71, 85, 105)
+            )
+            moreBadgeDrawable.setColor(fullUiTokens?.hudInnerSurfaceArgb ?: Color.rgb(226, 232, 240))
+            moreBadgeDrawable.setStroke(
+                dp(1f).coerceAtLeast(1),
+                fullUiTokens?.outlineArgb ?: Color.rgb(100, 116, 139)
+            )
+            moreBadgeView.setTextColor(fullUiTokens?.textPrimaryArgb ?: Color.rgb(15, 23, 42))
         }
 
         // Style Laser Jammer status pill, Gun ID label, and DISARM/MUTE/UNMUTE action chip
@@ -2360,19 +2410,39 @@ open class TopRightAlertHudView(context: Context) : LinearLayout(context) {
                 laserJammerStatusBadgeView.setTextColor(Color.WHITE)
 
                 if (lastIsSilent) {
-                    laserJammerActionDrawable.setColor(if (effectiveNight) Color.rgb(30, 58, 138) else Color.rgb(219, 234, 254))
+                    laserJammerActionDrawable.setColor(
+                        fullUiTokens?.accentContainerArgb
+                            ?: if (effectiveNight) Color.rgb(30, 58, 138) else Color.rgb(219, 234, 254)
+                    )
                     laserJammerActionDrawable.setStroke(
                         dp(1f).coerceAtLeast(1),
-                        if (isBandit) banditGold else Color.rgb(96, 165, 250)
+                        when {
+                            isBandit -> banditGold
+                            fullUiTokens != null -> fullUiTokens.accentArgb
+                            else -> Color.rgb(96, 165, 250)
+                        }
                     )
-                    laserJammerActionChipView.setTextColor(if (effectiveNight) Color.WHITE else Color.rgb(30, 58, 138))
+                    laserJammerActionChipView.setTextColor(
+                        fullUiTokens?.onAccentContainerArgb
+                            ?: if (effectiveNight) Color.WHITE else Color.rgb(30, 58, 138)
+                    )
                 } else {
-                    laserJammerActionDrawable.setColor(if (effectiveNight) Color.rgb(51, 65, 85) else Color.rgb(226, 232, 240))
+                    laserJammerActionDrawable.setColor(
+                        fullUiTokens?.hudInnerSurfaceArgb
+                            ?: if (effectiveNight) Color.rgb(51, 65, 85) else Color.rgb(226, 232, 240)
+                    )
                     laserJammerActionDrawable.setStroke(
                         dp(1f).coerceAtLeast(1),
-                        if (isBandit) banditGold else Color.rgb(148, 163, 184)
+                        when {
+                            isBandit -> banditGold
+                            fullUiTokens != null -> fullUiTokens.outlineArgb
+                            else -> Color.rgb(148, 163, 184)
+                        }
                     )
-                    laserJammerActionChipView.setTextColor(if (effectiveNight) Color.rgb(248, 250, 252) else Color.rgb(15, 23, 42))
+                    laserJammerActionChipView.setTextColor(
+                        fullUiTokens?.textPrimaryArgb
+                            ?: if (effectiveNight) Color.rgb(248, 250, 252) else Color.rgb(15, 23, 42)
+                    )
                 }
 
                 laserGunLabelView.setTextColor(if (effectiveNight) Color.rgb(253, 230, 138) else Color.rgb(146, 64, 14))
@@ -2383,35 +2453,74 @@ open class TopRightAlertHudView(context: Context) : LinearLayout(context) {
                 laserJammerStatusBadgeView.setTextColor(if (effectiveNight) Color.rgb(203, 213, 225) else Color.rgb(51, 65, 85)) // #CBD5E1
 
                 if (lastIsSilent) {
-                    laserJammerActionDrawable.setColor(if (effectiveNight) Color.rgb(30, 58, 138) else Color.rgb(219, 234, 254))
+                    laserJammerActionDrawable.setColor(
+                        fullUiTokens?.accentContainerArgb
+                            ?: if (effectiveNight) Color.rgb(30, 58, 138) else Color.rgb(219, 234, 254)
+                    )
                     laserJammerActionDrawable.setStroke(
                         dp(1f).coerceAtLeast(1),
-                        if (isBandit) banditGold else Color.rgb(96, 165, 250)
+                        when {
+                            isBandit -> banditGold
+                            fullUiTokens != null -> fullUiTokens.accentArgb
+                            else -> Color.rgb(96, 165, 250)
+                        }
                     )
-                    laserJammerActionChipView.setTextColor(if (effectiveNight) Color.WHITE else Color.rgb(30, 58, 138))
+                    laserJammerActionChipView.setTextColor(
+                        fullUiTokens?.onAccentContainerArgb
+                            ?: if (effectiveNight) Color.WHITE else Color.rgb(30, 58, 138)
+                    )
                 } else {
-                    laserJammerActionDrawable.setColor(if (effectiveNight) Color.rgb(30, 41, 59) else Color.rgb(203, 213, 225))
-                    laserJammerActionDrawable.setStroke(dp(1f).coerceAtLeast(1), Color.rgb(148, 163, 184))
-                    laserJammerActionChipView.setTextColor(if (effectiveNight) Color.rgb(203, 213, 225) else Color.rgb(15, 23, 42))
+                    laserJammerActionDrawable.setColor(
+                        fullUiTokens?.hudInnerSurfaceArgb
+                            ?: if (effectiveNight) Color.rgb(30, 41, 59) else Color.rgb(203, 213, 225)
+                    )
+                    laserJammerActionDrawable.setStroke(
+                        dp(1f).coerceAtLeast(1),
+                        fullUiTokens?.outlineArgb ?: Color.rgb(148, 163, 184)
+                    )
+                    laserJammerActionChipView.setTextColor(
+                        fullUiTokens?.textSecondaryArgb
+                            ?: if (effectiveNight) Color.rgb(203, 213, 225) else Color.rgb(15, 23, 42)
+                    )
                 }
 
                 laserGunLabelView.setTextColor(if (effectiveNight) Color.rgb(203, 213, 225) else Color.rgb(71, 85, 105))
             }
             else -> {
                 if (lastIsSilent) {
-                    laserJammerActionDrawable.setColor(if (effectiveNight) Color.rgb(30, 58, 138) else Color.rgb(219, 234, 254))
+                    laserJammerActionDrawable.setColor(
+                        fullUiTokens?.accentContainerArgb
+                            ?: if (effectiveNight) Color.rgb(30, 58, 138) else Color.rgb(219, 234, 254)
+                    )
                     laserJammerActionDrawable.setStroke(
                         dp(1f).coerceAtLeast(1),
-                        if (isBandit) banditGold else Color.rgb(96, 165, 250)
+                        when {
+                            isBandit -> banditGold
+                            fullUiTokens != null -> fullUiTokens.accentArgb
+                            else -> Color.rgb(96, 165, 250)
+                        }
                     )
-                    laserJammerActionChipView.setTextColor(if (effectiveNight) Color.WHITE else Color.rgb(30, 58, 138))
+                    laserJammerActionChipView.setTextColor(
+                        fullUiTokens?.onAccentContainerArgb
+                            ?: if (effectiveNight) Color.WHITE else Color.rgb(30, 58, 138)
+                    )
                 } else {
-                    laserJammerActionDrawable.setColor(if (effectiveNight) Color.rgb(51, 65, 85) else Color.rgb(226, 232, 240))
+                    laserJammerActionDrawable.setColor(
+                        fullUiTokens?.hudInnerSurfaceArgb
+                            ?: if (effectiveNight) Color.rgb(51, 65, 85) else Color.rgb(226, 232, 240)
+                    )
                     laserJammerActionDrawable.setStroke(
                         dp(1f).coerceAtLeast(1),
-                        if (isBandit) banditGold else Color.rgb(148, 163, 184)
+                        when {
+                            isBandit -> banditGold
+                            fullUiTokens != null -> fullUiTokens.outlineArgb
+                            else -> Color.rgb(148, 163, 184)
+                        }
                     )
-                    laserJammerActionChipView.setTextColor(if (effectiveNight) Color.rgb(248, 250, 252) else Color.rgb(15, 23, 42))
+                    laserJammerActionChipView.setTextColor(
+                        fullUiTokens?.textPrimaryArgb
+                            ?: if (effectiveNight) Color.rgb(248, 250, 252) else Color.rgb(15, 23, 42)
+                    )
                 }
                 laserGunLabelView.setTextColor(if (effectiveNight) Color.rgb(226, 232, 240) else Color.rgb(30, 41, 59))
             }
@@ -2423,7 +2532,7 @@ open class TopRightAlertHudView(context: Context) : LinearLayout(context) {
             isJammerReceiveOnly -> 1.8f
             isBandit -> 2.5f
             lastIsCritical && !lastIsSilent || lastIsGhostTail -> 2.2f
-            else -> 1.5f
+            else -> fullUiTokens?.cardBorderWidthDp ?: 1.5f
         }
         if (lastIsGhostTail && !staticHighContrastWhileMoving) {
             cardBackgroundDrawable.setStroke(
@@ -2696,6 +2805,8 @@ class TopLeftWazeHazardHudView(context: Context) : TopRightAlertHudView(context)
     private var lastWazeCategory: ActiveThreatCategory = ActiveThreatCategory.HAZARD
     private var lastWazeCritical: Boolean = false
     private var lastWazeSilent: Boolean = false
+    private var lastWazeFullUiTheme: com.example.state.FullUiTheme = com.example.state.FullUiTheme.OG
+    private var lastWazeBanditMode: Boolean? = null
 
     override val badgeText: String get() = wazeBadgeView.text.toString()
     override val titleText: String get() = wazeTitleView.text.toString()
@@ -3007,7 +3118,14 @@ class TopLeftWazeHazardHudView(context: Context) : TopRightAlertHudView(context)
     }
 
     override fun refreshTheme(isNight: Boolean) {
-        if (lastWazeNight == isNight) return
+        val fullUiTheme = com.example.state.RadarAppState.settings.value.fullUiTheme
+        val isBandit = com.example.state.RadarAppState.banditModeEnabled.value
+        if (lastWazeNight == isNight &&
+            lastWazeFullUiTheme == fullUiTheme &&
+            lastWazeBanditMode == isBandit
+        ) return
+        lastWazeFullUiTheme = fullUiTheme
+        lastWazeBanditMode = isBandit
         applyWazeStyling(
             isNight = isNight,
             category = lastWazeCategory,
@@ -3029,6 +3147,16 @@ class TopLeftWazeHazardHudView(context: Context) : TopRightAlertHudView(context)
         val isBandit = com.example.state.RadarAppState.banditModeEnabled.value
         val banditGold = Color.rgb(212, 175, 55)
         val banditGlossBlack = Color.argb(246, 9, 9, 11)
+        val fullUiTokens = if (!isBandit) {
+            val fullTheme = com.example.state.RadarAppState.settings.value.fullUiTheme
+            if (fullTheme != com.example.state.FullUiTheme.OG) {
+                com.example.theme.FullUiThemeCatalog.tokens(fullTheme, isNight)
+            } else {
+                null
+            }
+        } else {
+            null
+        }
 
         val badgeColor = when {
             isSilent -> Color.rgb(71, 85, 105)
@@ -3040,9 +3168,13 @@ class TopLeftWazeHazardHudView(context: Context) : TopRightAlertHudView(context)
             category == ActiveThreatCategory.POLICE || isCritical -> Color.rgb(239, 68, 68)
             else -> Color.rgb(245, 158, 11)
         }
+        cardBackgroundDrawable.cornerRadius = dp(
+            (fullUiTokens?.cardCornerRadiusDp ?: 14).toFloat()
+        ).toFloat()
         cardBackgroundDrawable.setColor(
             when {
                 isBandit -> banditGlossBlack
+                fullUiTokens != null -> fullUiTokens.hudSurfaceArgb
                 isNight -> Color.argb(242, 11, 17, 30)
                 else -> Color.argb(248, 248, 250, 252)
             }
@@ -3050,7 +3182,7 @@ class TopLeftWazeHazardHudView(context: Context) : TopRightAlertHudView(context)
         val strokeDp = when {
             isBandit -> 2.5f
             isCritical && !isSilent -> 1.8f
-            else -> 1.3f
+            else -> fullUiTokens?.cardBorderWidthDp ?: 1.3f
         }
         cardBackgroundDrawable.setStroke(dp(strokeDp).coerceAtLeast(1), borderColor)
         wazeBadgeDrawable.setColor(badgeColor)
@@ -3065,23 +3197,35 @@ class TopLeftWazeHazardHudView(context: Context) : TopRightAlertHudView(context)
             wazeTitleView.setTextColor(Color.WHITE)
             wazeSubtitleView.setTextColor(Color.rgb(229, 216, 176))
         } else if (isNight) {
-            wazeMuteDrawable.setColor(Color.rgb(30, 41, 59))
-            wazeMuteDrawable.setStroke(dp(1f).coerceAtLeast(1), Color.rgb(100, 116, 139))
-            wazeMuteHintView.setTextColor(Color.rgb(226, 232, 240))
-            wazeMoreDrawable.setColor(Color.rgb(30, 41, 59))
-            wazeMoreDrawable.setStroke(dp(1f).coerceAtLeast(1), Color.rgb(71, 85, 105))
-            wazeMoreBadgeView.setTextColor(Color.rgb(226, 232, 240))
-            wazeTitleView.setTextColor(Color.WHITE)
-            wazeSubtitleView.setTextColor(Color.rgb(203, 213, 225))
+            wazeMuteDrawable.setColor(fullUiTokens?.hudInnerSurfaceArgb ?: Color.rgb(30, 41, 59))
+            wazeMuteDrawable.setStroke(
+                dp(1f).coerceAtLeast(1),
+                fullUiTokens?.outlineArgb ?: Color.rgb(100, 116, 139)
+            )
+            wazeMuteHintView.setTextColor(fullUiTokens?.textPrimaryArgb ?: Color.rgb(226, 232, 240))
+            wazeMoreDrawable.setColor(fullUiTokens?.hudInnerSurfaceArgb ?: Color.rgb(30, 41, 59))
+            wazeMoreDrawable.setStroke(
+                dp(1f).coerceAtLeast(1),
+                fullUiTokens?.outlineArgb ?: Color.rgb(71, 85, 105)
+            )
+            wazeMoreBadgeView.setTextColor(fullUiTokens?.textPrimaryArgb ?: Color.rgb(226, 232, 240))
+            wazeTitleView.setTextColor(fullUiTokens?.textPrimaryArgb ?: Color.WHITE)
+            wazeSubtitleView.setTextColor(fullUiTokens?.textSecondaryArgb ?: Color.rgb(203, 213, 225))
         } else {
-            wazeMuteDrawable.setColor(Color.rgb(226, 232, 240))
-            wazeMuteDrawable.setStroke(dp(1f).coerceAtLeast(1), Color.rgb(100, 116, 139))
-            wazeMuteHintView.setTextColor(Color.rgb(15, 23, 42))
-            wazeMoreDrawable.setColor(Color.rgb(226, 232, 240))
-            wazeMoreDrawable.setStroke(dp(1f).coerceAtLeast(1), Color.rgb(100, 116, 139))
-            wazeMoreBadgeView.setTextColor(Color.rgb(15, 23, 42))
-            wazeTitleView.setTextColor(Color.rgb(15, 23, 42))
-            wazeSubtitleView.setTextColor(Color.rgb(51, 65, 85))
+            wazeMuteDrawable.setColor(fullUiTokens?.hudInnerSurfaceArgb ?: Color.rgb(226, 232, 240))
+            wazeMuteDrawable.setStroke(
+                dp(1f).coerceAtLeast(1),
+                fullUiTokens?.outlineArgb ?: Color.rgb(100, 116, 139)
+            )
+            wazeMuteHintView.setTextColor(fullUiTokens?.textPrimaryArgb ?: Color.rgb(15, 23, 42))
+            wazeMoreDrawable.setColor(fullUiTokens?.hudInnerSurfaceArgb ?: Color.rgb(226, 232, 240))
+            wazeMoreDrawable.setStroke(
+                dp(1f).coerceAtLeast(1),
+                fullUiTokens?.outlineArgb ?: Color.rgb(100, 116, 139)
+            )
+            wazeMoreBadgeView.setTextColor(fullUiTokens?.textPrimaryArgb ?: Color.rgb(15, 23, 42))
+            wazeTitleView.setTextColor(fullUiTokens?.textPrimaryArgb ?: Color.rgb(15, 23, 42))
+            wazeSubtitleView.setTextColor(fullUiTokens?.textSecondaryArgb ?: Color.rgb(51, 65, 85))
         }
     }
 

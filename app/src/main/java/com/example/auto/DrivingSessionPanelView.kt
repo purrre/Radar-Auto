@@ -26,6 +26,7 @@ import com.example.state.MapViewTheme
 import com.example.state.RadarAppState
 import com.example.state.RadarBand
 import com.example.state.StandaloneLockoutCue
+import com.example.theme.FullUiThemeCatalog
 import com.example.theme.ResolvedRuntimeTheme
 import com.example.theme.RuntimeThemeResolver
 import java.text.NumberFormat
@@ -1254,7 +1255,13 @@ class DrivingSessionPanelView(context: Context) : LinearLayout(context) {
 
         val runtimeTheme = RuntimeThemeResolver.current()
         val isBandit = runtimeTheme.isBanditOverride
-        val isCustomTheme = !isBandit && runtimeTheme.isCustomOrNonDefaultActive
+        val isFullUiTheme = runtimeTheme.isFullUiThemeActive
+        val fullUiTokens = if (isFullUiTheme) {
+            FullUiThemeCatalog.tokens(runtimeTheme.fullUiTheme, isNight)
+        } else {
+            null
+        }
+        val isCustomTheme = !isBandit && (runtimeTheme.isCustomOrNonDefaultActive || isFullUiTheme)
         val effectiveNight = isNight || isBandit
         val banditGold = Color.rgb(212, 175, 55)         // #D4AF37
         val banditGlossBlack = Color.argb(244, 9, 9, 11) // #09090B
@@ -1306,15 +1313,21 @@ class DrivingSessionPanelView(context: Context) : LinearLayout(context) {
                     nowTravelingBarDrawable.setStroke(dp(1f).coerceAtLeast(1), accentCol)
                 }
                 isCustomTheme -> {
-                    // Glare-safe Day fallback: crisp light surfaces with readable theme accent/border
+                    // Glare-safe Day fallback. Full-UI themes use their own frosted/light tokens;
+                    // community packs retain the original crisp light fallback with a readable accent.
                     val dayAccent = darkenAccentForDay(runtimeTheme.headerAccentArgb)
-                    cardBackgroundDrawable.setColor(Color.argb(242, 241, 245, 249))
+                    val cardBg = fullUiTokens?.hudSurfaceArgb ?: Color.argb(242, 241, 245, 249)
+                    val innerBg = fullUiTokens?.hudInnerSurfaceArgb ?: Color.argb(235, 226, 232, 240)
+                    val pillBg = fullUiTokens?.let {
+                        FullUiThemeCatalog.withAlpha(it.cardArgb, 230)
+                    } ?: Color.argb(230, 226, 232, 240)
+                    cardBackgroundDrawable.setColor(cardBg)
                     cardBackgroundDrawable.setStroke(customStrokePx, withAlpha(dayAccent, 200))
-                    freeDriveBoxDrawable.setColor(Color.argb(235, 226, 232, 240))
+                    freeDriveBoxDrawable.setColor(innerBg)
                     freeDriveBoxDrawable.setStroke(dp(1f).coerceAtLeast(1), withAlpha(dayAccent, 130))
-                    statusPillDrawable.setColor(Color.argb(230, 226, 232, 240))
+                    statusPillDrawable.setColor(pillBg)
                     statusPillDrawable.setStroke(dp(1f).coerceAtLeast(1), withAlpha(dayAccent, 130))
-                    nowTravelingBarDrawable.setColor(Color.argb(235, 226, 232, 240))
+                    nowTravelingBarDrawable.setColor(innerBg)
                     nowTravelingBarDrawable.setStroke(dp(1f).coerceAtLeast(1), withAlpha(dayAccent, 130))
                 }
                 isNight -> {
@@ -1345,18 +1358,26 @@ class DrivingSessionPanelView(context: Context) : LinearLayout(context) {
                 darkenAccentForDay(runtimeTheme.headerAccentArgb)
             }
 
-            freeDriveStreetView.setTextColor(if (effectiveNight) Color.WHITE else Color.rgb(15, 23, 42))
+            freeDriveStreetView.setTextColor(
+                fullUiTokens?.textPrimaryArgb
+                    ?: if (effectiveNight) Color.WHITE else Color.rgb(15, 23, 42)
+            )
             freeDriveCityStateView.setTextColor(
                 when {
                     isBandit -> Color.rgb(229, 216, 176)
+                    fullUiTokens != null -> fullUiTokens.textSecondaryArgb
                     isNight -> Color.rgb(203, 213, 225)
                     else -> Color.rgb(51, 65, 85)
                 }
             )
-            freeDriveAltitudeView.setTextColor(if (effectiveNight) Color.rgb(110, 231, 183) else Color.rgb(4, 120, 87))
+            freeDriveAltitudeView.setTextColor(
+                fullUiTokens?.accentArgb
+                    ?: if (effectiveNight) Color.rgb(110, 231, 183) else Color.rgb(4, 120, 87)
+            )
             statusSummaryPillView.setTextColor(
                 when {
                     isBandit -> Color.rgb(229, 216, 176)
+                    fullUiTokens != null -> fullUiTokens.textPrimaryArgb
                     isNight -> Color.rgb(224, 242, 254)
                     else -> Color.rgb(15, 23, 42)
                 }
@@ -1381,16 +1402,19 @@ class DrivingSessionPanelView(context: Context) : LinearLayout(context) {
             distanceView.setTextColor(
                 when {
                     isBandit -> Color.rgb(229, 216, 176)
+                    fullUiTokens != null -> fullUiTokens.textSecondaryArgb
                     isNight -> Color.rgb(203, 213, 225)
                     else -> Color.rgb(51, 65, 85)
                 }
             )
             val labelColor = when {
                 isBandit -> Color.rgb(212, 175, 55)
+                fullUiTokens != null -> fullUiTokens.textMutedArgb
                 isNight -> Color.rgb(148, 163, 184)
                 else -> Color.rgb(71, 85, 105)
             }
-            val primaryValueColor = if (effectiveNight) Color.WHITE else Color.rgb(15, 23, 42)
+            val primaryValueColor = fullUiTokens?.textPrimaryArgb
+                ?: if (effectiveNight) Color.WHITE else Color.rgb(15, 23, 42)
             timeLabelView.setTextColor(labelColor)
             avgLabelView.setTextColor(labelColor)
             maxLabelView.setTextColor(labelColor)
@@ -1448,7 +1472,8 @@ class DrivingSessionPanelView(context: Context) : LinearLayout(context) {
         val isHighSpeed = trip.maxSpeedMph >= 85.0
         if (themeChanged || lastMaxSpeedHigh != isHighSpeed) {
             lastMaxSpeedHigh = isHighSpeed
-            val primaryValueColor = if (effectiveNight) Color.WHITE else Color.rgb(15, 23, 42)
+            val primaryValueColor = fullUiTokens?.textPrimaryArgb
+                ?: if (effectiveNight) Color.WHITE else Color.rgb(15, 23, 42)
             maxValueView.setTextColor(
                 if (isHighSpeed) {
                     if (effectiveNight) Color.rgb(255, 128, 145) else Color.rgb(185, 28, 28)

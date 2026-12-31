@@ -417,6 +417,7 @@ class StartupDestinationChipsHudView(context: Context) : LinearLayout(context) {
 
     private var isCompactLowDpi: Boolean = false
     private var lastIsNight: Boolean = true
+    private var lastRuntimeThemeSignature: String? = null
     private var currentChips: List<StartupDestinationChip> = emptyList()
 
     private val chipButtonViews = listOf(
@@ -481,8 +482,10 @@ class StartupDestinationChipsHudView(context: Context) : LinearLayout(context) {
     }
 
     fun refreshTheme(isNight: Boolean) {
-        if (lastIsNight != isNight) {
+        val runtimeSignature = RuntimeThemeResolver.current().signature
+        if (lastIsNight != isNight || lastRuntimeThemeSignature != runtimeSignature) {
             lastIsNight = isNight
+            lastRuntimeThemeSignature = runtimeSignature
             applySizingAndTheme()
         }
     }
@@ -523,32 +526,44 @@ class StartupDestinationChipsHudView(context: Context) : LinearLayout(context) {
     private fun applySizingAndTheme() {
         val resolvedTheme = RuntimeThemeResolver.current()
         val effectiveNight = lastIsNight || resolvedTheme.isBanditOverride
-        val cornerPx = dp(if (isCompactLowDpi) 13f else 15f).toFloat()
-        val strokePx = dp(1.2f).coerceAtLeast(1)
+        val fullUiTokens = if (resolvedTheme.isFullUiThemeActive && !resolvedTheme.isBanditOverride) {
+            com.example.theme.FullUiThemeCatalog.tokens(resolvedTheme.fullUiTheme, lastIsNight)
+        } else {
+            null
+        }
+        val cornerPx = dp(
+            fullUiTokens?.controlCornerRadiusDp?.toFloat()
+                ?: if (isCompactLowDpi) 13f else 15f
+        ).toFloat()
+        val strokePx = dp(fullUiTokens?.cardBorderWidthDp ?: 1.2f).coerceAtLeast(1)
         val hPad = dp(if (isCompactLowDpi) 9f else 11f)
         val vPad = dp(if (isCompactLowDpi) 5f else 6f)
         val textSp = if (isCompactLowDpi) 11.5f else 12.5f
         val maxChipWidthPx = dp(if (isCompactLowDpi) 126f else 148f)
         val gapPx = dp(if (isCompactLowDpi) 4f else 6f)
 
-        val pillBgColor = if (effectiveNight) {
+        val pillBgColor = fullUiTokens?.hudSurfaceArgb ?: if (effectiveNight) {
             Color.argb(238, 12, 18, 28)
         } else {
             Color.argb(246, 245, 248, 253)
         }
-        val primaryTextColor = if (effectiveNight) {
+        val primaryTextColor = fullUiTokens?.textPrimaryArgb ?: if (effectiveNight) {
             Color.WHITE
         } else {
             Color.rgb(15, 23, 42)
         }
-        val homeWorkStrokeColor = if (resolvedTheme.isBanditOverride || resolvedTheme.isCustomOrNonDefaultActive) {
+        val homeWorkStrokeColor = if (fullUiTokens != null) {
+            fullUiTokens.accentArgb
+        } else if (resolvedTheme.isBanditOverride || (resolvedTheme.isCustomOrNonDefaultActive || resolvedTheme.isFullUiThemeActive)) {
             resolvedTheme.headerAccentArgb
         } else if (effectiveNight) {
             Color.argb(220, 56, 189, 248)
         } else {
             Color.argb(225, 2, 132, 199)
         }
-        val recentStrokeColor = if (effectiveNight) {
+        val recentStrokeColor = fullUiTokens?.let {
+            com.example.theme.FullUiThemeCatalog.withAlpha(it.outlineArgb, if (effectiveNight) 180 else 195)
+        } ?: if (effectiveNight) {
             Color.argb(180, 148, 163, 184)
         } else {
             Color.argb(195, 100, 116, 139)
@@ -580,14 +595,16 @@ class StartupDestinationChipsHudView(context: Context) : LinearLayout(context) {
         val dismissPadH = dp(if (isCompactLowDpi) 8f else 9f)
         dismissButtonView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isCompactLowDpi) 11f else 12f)
         dismissButtonView.setTextColor(
-            if (effectiveNight) Color.rgb(203, 213, 225) else Color.rgb(71, 85, 105)
+            fullUiTokens?.textSecondaryArgb
+                ?: if (effectiveNight) Color.rgb(203, 213, 225) else Color.rgb(71, 85, 105)
         )
         dismissButtonView.setPadding(dismissPadH, vPad, dismissPadH, vPad)
         dismissButtonView.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = cornerPx
             setColor(
-                if (effectiveNight) Color.argb(228, 22, 30, 44) else Color.argb(242, 226, 232, 240)
+                fullUiTokens?.hudInnerSurfaceArgb
+                    ?: if (effectiveNight) Color.argb(228, 22, 30, 44) else Color.argb(242, 226, 232, 240)
             )
             setStroke(strokePx, recentStrokeColor)
         }

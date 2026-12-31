@@ -94,6 +94,7 @@ class AutoRouteOverviewOverlayView(context: Context) : LinearLayout(context) {
 
     private val routeChipViews = mutableListOf<Pair<Int, TextView>>()
     private var lastIsNight: Boolean = true
+    private var lastAppliedRuntimeThemeSignature: String? = null
     private var lastUseMetricUnits: Boolean = false
     private var isCompactLowDpiMode: Boolean = false
     private var lastSelectedIndex: Int = 0
@@ -640,6 +641,12 @@ class AutoRouteOverviewOverlayView(context: Context) : LinearLayout(context) {
     ) {
         routeChipsRow.removeAllViews()
         routeChipViews.clear()
+        val runtimeTheme = com.example.theme.RuntimeThemeResolver.current()
+        val fullUiTokens = if (runtimeTheme.isFullUiThemeActive && !runtimeTheme.isBanditOverride) {
+            com.example.theme.FullUiThemeCatalog.tokens(runtimeTheme.fullUiTheme, isNight)
+        } else {
+            null
+        }
         val driversIndices = mutableListOf<Int>()
 
         if (snapshot.entries.isEmpty()) {
@@ -676,8 +683,23 @@ class AutoRouteOverviewOverlayView(context: Context) : LinearLayout(context) {
 
             val chipBg = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(12f).toFloat()
-                if (isSelected) {
+                cornerRadius = dp((fullUiTokens?.controlCornerRadiusDp ?: 12).toFloat()).toFloat()
+                if (fullUiTokens != null) {
+                    when {
+                        isSelected -> {
+                            setColor(fullUiTokens.accentContainerArgb)
+                            setStroke(dp(fullUiTokens.cardBorderWidthDp).coerceAtLeast(2), fullUiTokens.accentArgb)
+                        }
+                        isDriversRoute -> {
+                            setColor(fullUiTokens.hudInnerSurfaceArgb)
+                            setStroke(dp(1.6f).coerceAtLeast(2), fullUiTokens.accentArgb)
+                        }
+                        else -> {
+                            setColor(fullUiTokens.hudInnerSurfaceArgb)
+                            setStroke(dp(fullUiTokens.cardBorderWidthDp).coerceAtLeast(2), fullUiTokens.outlineArgb)
+                        }
+                    }
+                } else if (isSelected) {
                     setColor(if (isNight) Color.rgb(2, 132, 199) else Color.rgb(3, 105, 161))
                     setStroke(dp(2.0f).coerceAtLeast(2), Color.rgb(0, 229, 255))
                 } else if (isDriversRoute) {
@@ -700,6 +722,8 @@ class AutoRouteOverviewOverlayView(context: Context) : LinearLayout(context) {
             }
 
             val chipTextColor = when {
+                fullUiTokens != null && isSelected -> fullUiTokens.onAccentContainerArgb
+                fullUiTokens != null -> fullUiTokens.textPrimaryArgb
                 isSelected || isNight -> Color.WHITE
                 isDriversRoute -> Color.rgb(3, 105, 161)
                 else -> Color.rgb(15, 23, 42)
@@ -710,7 +734,13 @@ class AutoRouteOverviewOverlayView(context: Context) : LinearLayout(context) {
                     val pillLabel = formatDriversRouteBadgeLabel(deltaFromFastest)
                     val iconDrawable = SteeringWheelIconDrawable(
                         sizePx = dp(if (isCompactLowDpiMode) 14f else 15f),
-                        tintColor = if (isSelected) Color.WHITE else if (isNight) Color.rgb(56, 189, 248) else Color.rgb(2, 132, 199)
+                        tintColor = when {
+                            fullUiTokens != null && isSelected -> fullUiTokens.onAccentContainerArgb
+                            fullUiTokens != null -> fullUiTokens.accentArgb
+                            isSelected -> Color.WHITE
+                            isNight -> Color.rgb(56, 189, 248)
+                            else -> Color.rgb(2, 132, 199)
+                        }
                     )
                     text = pillLabel
                     typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -772,7 +802,31 @@ class AutoRouteOverviewOverlayView(context: Context) : LinearLayout(context) {
 
     fun applyTheme(isNight: Boolean) {
         lastIsNight = isNight
-        if (isNight) {
+        val runtimeTheme = com.example.theme.RuntimeThemeResolver.current()
+        val fullUiTokens = if (runtimeTheme.isFullUiThemeActive && !runtimeTheme.isBanditOverride) {
+            com.example.theme.FullUiThemeCatalog.tokens(runtimeTheme.fullUiTheme, isNight)
+        } else {
+            null
+        }
+        val themeChanged = lastAppliedRuntimeThemeSignature != runtimeTheme.signature
+        lastAppliedRuntimeThemeSignature = runtimeTheme.signature
+        if (themeChanged) {
+            lastSnapshot?.let { rebuildRouteChips(it, lastAlternatives, isNight, lastUseMetricUnits) }
+        }
+
+        cardBg.cornerRadius = dp((fullUiTokens?.cardCornerRadiusDp ?: 18).toFloat()).toFloat()
+        cancelBg.cornerRadius = dp((fullUiTokens?.controlCornerRadiusDp ?: 14).toFloat()).toFloat()
+        goBg.cornerRadius = dp((fullUiTokens?.controlCornerRadiusDp ?: 14).toFloat()).toFloat()
+        if (fullUiTokens != null) {
+            cardBg.setColor(fullUiTokens.hudSurfaceArgb)
+            cardBg.setStroke(dp(fullUiTokens.cardBorderWidthDp), fullUiTokens.hudStrokeArgb)
+            destinationTitleView.setTextColor(fullUiTokens.textPrimaryArgb)
+            primaryEtaDistanceView.setTextColor(fullUiTokens.textPrimaryArgb)
+            summarySubtitleView.setTextColor(fullUiTokens.textSecondaryArgb)
+            cancelBg.setColor(fullUiTokens.hudInnerSurfaceArgb)
+            cancelBg.setStroke(dp(1f), fullUiTokens.outlineArgb)
+            cancelButtonView.setTextColor(fullUiTokens.textPrimaryArgb)
+        } else if (isNight) {
             cardBg.setColor(Color.argb(242, 11, 17, 30))
             cardBg.setStroke(dp(1.5f), Color.argb(200, 0, 229, 255))
             destinationTitleView.setTextColor(Color.rgb(226, 232, 240))
@@ -795,15 +849,32 @@ class AutoRouteOverviewOverlayView(context: Context) : LinearLayout(context) {
         applyDriversRouteChipTheme(isNight = isNight)
         applyEvChipTheme(isNight = isNight, tier = lastEvAlertTier)
 
-        // Solid Emerald Go button with high-contrast bright border
-        goBg.setColor(Color.rgb(4, 120, 87)) // #047857
-        goBg.setStroke(dp(1.5f), Color.rgb(52, 211, 153))
-        goButtonView.setTextColor(Color.WHITE)
+        if (fullUiTokens != null) {
+            goBg.setColor(fullUiTokens.accentContainerArgb)
+            goBg.setStroke(dp(fullUiTokens.cardBorderWidthDp), fullUiTokens.accentArgb)
+            goButtonView.setTextColor(fullUiTokens.onAccentContainerArgb)
+        } else {
+            // Solid Emerald Go button with high-contrast bright border
+            goBg.setColor(Color.rgb(4, 120, 87)) // #047857
+            goBg.setStroke(dp(1.5f), Color.rgb(52, 211, 153))
+            goButtonView.setTextColor(Color.WHITE)
+        }
     }
 
     private fun applyDriversRouteChipTheme(isNight: Boolean) {
+        val runtimeTheme = com.example.theme.RuntimeThemeResolver.current()
+        val fullUiTokens = if (runtimeTheme.isFullUiThemeActive && !runtimeTheme.isBanditOverride) {
+            com.example.theme.FullUiThemeCatalog.tokens(runtimeTheme.fullUiTheme, isNight)
+        } else {
+            null
+        }
         val strokePx = dp(1.5f).coerceAtLeast(2)
-        if (isNight) {
+        if (fullUiTokens != null) {
+            driversRouteChipBg.setColor(fullUiTokens.accentContainerArgb)
+            driversRouteChipBg.setStroke(strokePx, fullUiTokens.accentArgb)
+            driversRouteChipView.setTextColor(fullUiTokens.onAccentContainerArgb)
+            driversRouteChipIcon.setTintColor(fullUiTokens.accentArgb)
+        } else if (isNight) {
             driversRouteChipBg.setColor(Color.argb(238, 12, 34, 58))
             driversRouteChipBg.setStroke(strokePx, Color.rgb(56, 189, 248))
             val fg = Color.rgb(186, 230, 253)

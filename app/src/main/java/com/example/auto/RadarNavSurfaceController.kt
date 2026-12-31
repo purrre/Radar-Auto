@@ -1223,25 +1223,33 @@ internal class RadarNavSurfaceController(
             val scale = textScaleMultiplier.coerceIn(1.0f, 1.28f)
             val activeDelta = evBatteryDelta?.takeUnless { it.isNegligible }
             val evCompact = activeDelta?.formatCompactPillLabel()
-            val cacheKey = "aa_enlarged_v2|${pill.text}|${evCompact.orEmpty()}|" +
+            val runtimeTheme = com.example.theme.RuntimeThemeResolver.current()
+            val fullUiTokens = if (runtimeTheme.isFullUiThemeActive && !runtimeTheme.isBanditOverride) {
+                com.example.theme.FullUiThemeCatalog.tokens(runtimeTheme.fullUiTheme, isDarkMap)
+            } else {
+                null
+            }
+            val fullThemeKey = if (fullUiTokens != null) runtimeTheme.fullUiTheme.ordinal + 1 else 0
+            val cacheKey = "aa_enlarged_v3|${pill.text}|${evCompact.orEmpty()}|" +
                 "${activeDelta?.isBatterySaving == true}|${pill.isSelected}|${pill.isFaster}|" +
-                "${pill.isSameEta}|$isDarkMap|${(d * 10f).roundToInt()}|${(scale * 100f).roundToInt()}"
+                "${pill.isSameEta}|$isDarkMap|$fullThemeKey|${(d * 10f).roundToInt()}|${(scale * 100f).roundToInt()}"
             synchronized(enlargedRoutePillBitmapCache) {
                 enlargedRoutePillBitmapCache[cacheKey]?.takeIf { !it.isRecycled }?.let { return it }
             }
 
             val textSizePx = ENLARGED_ROUTE_PILL_TEXT_SIZE_SP * scale * d
             val textTypeface = enlargedRoutePillBoldMonospaceTypeface
+            val primaryTextColor = fullUiTokens?.textPrimaryArgb ?: Color.WHITE
             val baseTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 textSize = textSizePx
                 typeface = textTypeface
-                color = Color.WHITE
+                color = primaryTextColor
                 isSubpixelText = true
             }
             val sepTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 textSize = textSizePx
                 typeface = textTypeface
-                color = Color.rgb(203, 213, 225) // #CBD5E1
+                color = fullUiTokens?.textSecondaryArgb ?: Color.rgb(203, 213, 225) // #CBD5E1
                 isSubpixelText = true
             }
             val evTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1257,7 +1265,9 @@ internal class RadarNavSurfaceController(
             val textHaloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 textSize = textSizePx
                 typeface = textTypeface
-                color = Color.argb(245, 2, 6, 23)
+                color = fullUiTokens?.let {
+                    if (isDarkMap) Color.argb(235, 2, 6, 23) else Color.argb(225, 255, 255, 255)
+                } ?: Color.argb(245, 2, 6, 23)
                 style = Paint.Style.STROKE
                 strokeWidth = (2.8f * d).coerceAtLeast(2.4f)
                 strokeJoin = Paint.Join.ROUND
@@ -1306,10 +1316,11 @@ internal class RadarNavSurfaceController(
             canvas.drawRoundRect(pillRect, cornerRadius, cornerRadius, outerHaloPaint)
 
             val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (pill.isSelected) {
-                    Color.argb(255, 2, 132, 199) // Vivid Ocean Cyan #0284C7
-                } else {
-                    Color.argb(255, 6, 11, 22)   // High-Contrast Deep Obsidian #060B16
+                color = when {
+                    fullUiTokens != null && pill.isSelected -> fullUiTokens.routePrimaryArgb
+                    fullUiTokens != null -> fullUiTokens.hudSurfaceArgb
+                    pill.isSelected -> Color.argb(255, 2, 132, 199) // Vivid Ocean Cyan #0284C7
+                    else -> Color.argb(255, 6, 11, 22)   // High-Contrast Deep Obsidian #060B16
                 }
                 style = Paint.Style.FILL
             }
@@ -1317,6 +1328,7 @@ internal class RadarNavSurfaceController(
 
             val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = when {
+                    fullUiTokens != null && pill.isSelected -> fullUiTokens.accentArgb
                     pill.isSelected -> Color.rgb(56, 229, 255)   // #38E5FF
                     pill.isFaster -> Color.rgb(34, 197, 94)      // #22C55E
                     pill.isSameEta -> Color.rgb(248, 250, 252)   // #F8FAFC
@@ -1327,6 +1339,14 @@ internal class RadarNavSurfaceController(
             }
             canvas.drawRoundRect(pillRect, cornerRadius, cornerRadius, borderPaint)
 
+            if (fullUiTokens != null && pill.isSelected) {
+                val bg = fullUiTokens.routePrimaryArgb
+                val luminance = (0.299f * Color.red(bg) + 0.587f * Color.green(bg) + 0.114f * Color.blue(bg)) / 255f
+                val onRouteColor = if (luminance > 0.58f) Color.rgb(15, 23, 42) else Color.WHITE
+                baseTextPaint.color = onRouteColor
+                sepTextPaint.color = onRouteColor
+                textHaloPaint.color = if (luminance > 0.58f) Color.argb(180, 255, 255, 255) else Color.argb(190, 2, 6, 23)
+            }
             var cursorX = pillRect.centerX() - totalTextWidth * 0.5f
             val textBaselineY = pillRect.centerY() - (fm.ascent + fm.descent) * 0.5f
             canvas.drawText(baseText, cursorX, textBaselineY, textHaloPaint)
@@ -2241,6 +2261,7 @@ internal class RadarNavSurfaceController(
             mapView.onResume()
             screen.lastAppliedDarkTheme = null
             screen.lastAppliedViewTheme = null
+            screen.lastAppliedFullUiTheme = null
             screen.lastAppliedBaseTileSourceName = null
             screen.lastTrafficOverlayIsDark = null
             screen.lastRenderedEncounters = null
@@ -3523,6 +3544,12 @@ internal class RadarNavSurfaceController(
         screen.heatmapOverlay.setRouteOverviewDimmed(dimmed = true, mapView = map)
         screen.sabreHeatmapOverlay.setRouteOverviewDimmed(dimmed = true, mapView = map)
         val isDark = screen.hudBinder.resolveOverlayIsNight()
+        val runtimeTheme = com.example.theme.RuntimeThemeResolver.current()
+        val fullUiTokens = if (runtimeTheme.isFullUiThemeActive && !runtimeTheme.isBanditOverride) {
+            com.example.theme.FullUiThemeCatalog.tokens(runtimeTheme.fullUiTheme, isDark)
+        } else {
+            null
+        }
         val metrics = screen.viewportMetrics
         val density = metrics.surfaceDensity.coerceAtLeast(1f)
         val snapshot = RouteOverviewGeometry.computeRouteOverviewSnapshot(
@@ -3534,8 +3561,18 @@ internal class RadarNavSurfaceController(
         val activePts = activePlan?.points?.takeIf { it.size >= 2 } ?: screen.routePoints
 
         if (snapshot.entries.size > 1) {
-            val altOutlineArgb = if (isDark) Color.argb(145, 10, 16, 28) else Color.argb(105, 30, 41, 59)
-            val altFillArgb = if (isDark) Color.argb(190, 134, 156, 186) else Color.argb(180, 100, 116, 139)
+            val altOutlineArgb = if (fullUiTokens != null) {
+                com.example.theme.FullUiThemeCatalog.withAlpha(
+                    fullUiTokens.outlineArgb,
+                    if (isDark) 145 else 105
+                )
+            } else if (isDark) {
+                Color.argb(145, 10, 16, 28)
+            } else {
+                Color.argb(105, 30, 41, 59)
+            }
+            val altFillArgb = fullUiTokens?.routeAlternativeArgb
+                ?: if (isDark) Color.argb(190, 134, 156, 186) else Color.argb(180, 100, 116, 139)
             snapshot.entries.forEach { entry ->
                 val plan = screen.routeAlternatives.getOrNull(entry.routeIndex) ?: return@forEach
                 if (entry.isSelected || plan.points.size < 2) return@forEach
@@ -3568,7 +3605,16 @@ internal class RadarNavSurfaceController(
             val casing = Polyline(map).apply {
                 setPoints(activeGeoPts)
                 outlinePaint.apply {
-                    color = if (isDark) Color.argb(235, 6, 14, 26) else Color.argb(220, 11, 24, 44)
+                    color = if (fullUiTokens != null) {
+                        com.example.theme.FullUiThemeCatalog.withAlpha(
+                            fullUiTokens.routeCasingArgb,
+                            if (isDark) 235 else 228
+                        )
+                    } else if (isDark) {
+                        Color.argb(235, 6, 14, 26)
+                    } else {
+                        Color.argb(220, 11, 24, 44)
+                    }
                     strokeWidth = 11.5f * density
                     strokeCap = Paint.Cap.ROUND
                     strokeJoin = Paint.Join.ROUND
@@ -3577,7 +3623,7 @@ internal class RadarNavSurfaceController(
             val primary = Polyline(map).apply {
                 setPoints(activeGeoPts)
                 outlinePaint.apply {
-                    color = Color.rgb(0, 229, 255)
+                    color = fullUiTokens?.routePrimaryArgb ?: Color.rgb(0, 229, 255)
                     strokeWidth = 7.2f * density
                     strokeCap = Paint.Cap.ROUND
                     strokeJoin = Paint.Join.ROUND
@@ -3750,10 +3796,12 @@ internal class RadarNavSurfaceController(
         )
         if (!forceKeyRefresh &&
             screen.lastAppliedDarkTheme == decision.isDark &&
-            screen.lastAppliedViewTheme == viewTheme
+            screen.lastAppliedViewTheme == viewTheme &&
+            screen.lastAppliedFullUiTheme == currentSettings.fullUiTheme
         ) return
         screen.lastAppliedDarkTheme = decision.isDark
         screen.lastAppliedViewTheme = viewTheme
+        screen.lastAppliedFullUiTheme = currentSettings.fullUiTheme
 
         runCatching {
             val stack = MapThemeResolver.resolveTileStack(
@@ -3761,8 +3809,8 @@ internal class RadarNavSurfaceController(
                 viewTheme = viewTheme,
                 preferCachedTilesWhenKeyMissing = true
             )
-            val bgColor = MapThemeResolver.loadingBackgroundArgb(decision.isDark)
-            val gridColor = MapThemeResolver.loadingGridLineArgb(decision.isDark)
+            val bgColor = MapThemeResolver.loadingBackgroundArgb(decision.isDark, currentSettings.fullUiTheme)
+            val gridColor = MapThemeResolver.loadingGridLineArgb(decision.isDark, currentSettings.fullUiTheme)
             val baseSourceName = stack.baseTileSource.name()
             val baseSourceChanged = screen.lastAppliedBaseTileSourceName != baseSourceName
             if (!forceKeyRefresh && screen.lastAppliedBaseTileSourceName != null && baseSourceChanged) {
@@ -3773,7 +3821,13 @@ internal class RadarNavSurfaceController(
             map.overlayManager.tilesOverlay.apply {
                 loadingBackgroundColor = bgColor
                 loadingLineColor = gridColor
-                setColorFilter(MapThemeResolver.colorFilterForTileStack(stack, decision.isDark))
+                setColorFilter(
+                    MapThemeResolver.colorFilterForTileStack(
+                        stack = stack,
+                        isDark = decision.isDark,
+                        fullUiTheme = currentSettings.fullUiTheme
+                    )
+                )
             }
             if (baseSourceChanged || forceKeyRefresh) {
                 map.setTileSource(stack.baseTileSource)
@@ -4202,7 +4256,8 @@ internal class RadarNavSurfaceController(
                 routePoints = screen.routePoints,
                 threatSegments = screen.threatRouteSegments,
                 carPoint = carPt,
-                carHeadingDeg = carHeadingDeg
+                carHeadingDeg = carHeadingDeg,
+                isDarkMap = screen.lastAppliedDarkTheme ?: true
             )
         ) {
             if (enforceLayerOrder) {

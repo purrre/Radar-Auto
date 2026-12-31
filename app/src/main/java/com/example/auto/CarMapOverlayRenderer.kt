@@ -1082,14 +1082,32 @@ class CarMapOverlayRenderer {
         threatSegments: List<ThreatRouteSegment>,
         carPoint: LatLngPoint? = null,
         carHeadingDeg: Double? = null,
-        preservedTraversedPoints: List<LatLngPoint> = com.example.service.NavigatorHolder.getPreservedTraversedRouteTail()
+        preservedTraversedPoints: List<LatLngPoint> = com.example.service.NavigatorHolder.getPreservedTraversedRouteTail(),
+        isDarkMap: Boolean = true
     ): Boolean {
         val effectivePreservedTail = if (routePoints.size >= 2) preservedTraversedPoints else emptyList()
-        val activeRouteColorArgb = resolveActiveRouteColorArgb()
+        val runtimeTheme = com.example.theme.RuntimeThemeResolver.current()
+        val routeTokens = if (runtimeTheme.isFullUiThemeActive) {
+            com.example.theme.FullUiThemeCatalog.tokens(runtimeTheme.fullUiTheme, isDarkMap)
+        } else {
+            null
+        }
+        val activeRouteColorArgb = routeTokens?.routePrimaryArgb ?: resolveActiveRouteColorArgb(runtimeTheme)
+        val activeRouteCasingArgb = routeTokens?.routeCasingArgb ?: ACTIVE_ROUTE_CASING_COLOR_ARGB
+        val passedRouteCasingArgb = routeTokens?.let {
+            com.example.theme.FullUiThemeCatalog.withAlpha(it.routeCasingArgb, 0x6C)
+        } ?: PASSED_ROUTE_CASING_COLOR_ARGB
+        val passedRouteInnerArgb = routeTokens?.routePassedArgb ?: PASSED_ROUTE_INNER_COLOR_ARGB
+        val routeStyleKey = if (runtimeTheme.isFullUiThemeActive) {
+            (runtimeTheme.fullUiTheme.ordinal + 1) * 10 + if (isDarkMap) 1 else 0
+        } else {
+            0
+        }
         val nextSig = computeRouteSignature(
             routePoints = routePoints,
             threatSegments = threatSegments,
             activeRouteColorArgb = activeRouteColorArgb,
+            routeStyleKey = routeStyleKey,
             carPoint = carPoint,
             carHeadingDeg = carHeadingDeg,
             preservedTraversedPoints = effectivePreservedTail
@@ -1133,14 +1151,14 @@ class CarMapOverlayRenderer {
                 val passedGeo = toGeoPointsList(passedPts)
                 val passedCasing = Polyline(map).apply {
                     setPoints(passedGeo)
-                    outlinePaint.color = PASSED_ROUTE_CASING_COLOR_ARGB
+                    outlinePaint.color = passedRouteCasingArgb
                     outlinePaint.strokeWidth = PASSED_ROUTE_CASING_WIDTH_PX
                     outlinePaint.strokeCap = Paint.Cap.ROUND
                     outlinePaint.strokeJoin = Paint.Join.ROUND
                 }
                 val passedInner = Polyline(map).apply {
                     setPoints(passedGeo)
-                    outlinePaint.color = PASSED_ROUTE_INNER_COLOR_ARGB
+                    outlinePaint.color = passedRouteInnerArgb
                     outlinePaint.strokeWidth = PASSED_ROUTE_INNER_WIDTH_PX
                     outlinePaint.strokeCap = Paint.Cap.ROUND
                     outlinePaint.strokeJoin = Paint.Join.ROUND
@@ -1156,7 +1174,7 @@ class CarMapOverlayRenderer {
             if (forwardPts.size >= 2) {
                 val casingPoly = Polyline(map).apply {
                     setPoints(toGeoPointsList(forwardPts))
-                    outlinePaint.color = ACTIVE_ROUTE_CASING_COLOR_ARGB
+                    outlinePaint.color = activeRouteCasingArgb
                     outlinePaint.strokeWidth = ACTIVE_ROUTE_CASING_WIDTH_PX
                     outlinePaint.strokeCap = Paint.Cap.ROUND
                     outlinePaint.strokeJoin = Paint.Join.ROUND
@@ -1185,7 +1203,7 @@ class CarMapOverlayRenderer {
                     if (forwardPts.size < 2) {
                         val segCasing = Polyline(map).apply {
                             setPoints(segGeoPoints)
-                            outlinePaint.color = ACTIVE_ROUTE_CASING_COLOR_ARGB
+                            outlinePaint.color = activeRouteCasingArgb
                             outlinePaint.strokeWidth = ACTIVE_ROUTE_CASING_WIDTH_PX
                             outlinePaint.strokeCap = Paint.Cap.ROUND
                             outlinePaint.strokeJoin = Paint.Join.ROUND
@@ -1217,14 +1235,14 @@ class CarMapOverlayRenderer {
                 val passedGeo = toGeoPointsList(passedPts)
                 val passedCasing = Polyline(map).apply {
                     setPoints(passedGeo)
-                    outlinePaint.color = PASSED_ROUTE_CASING_COLOR_ARGB
+                    outlinePaint.color = passedRouteCasingArgb
                     outlinePaint.strokeWidth = PASSED_ROUTE_CASING_WIDTH_PX
                     outlinePaint.strokeCap = Paint.Cap.ROUND
                     outlinePaint.strokeJoin = Paint.Join.ROUND
                 }
                 val passedInner = Polyline(map).apply {
                     setPoints(passedGeo)
-                    outlinePaint.color = PASSED_ROUTE_INNER_COLOR_ARGB
+                    outlinePaint.color = passedRouteInnerArgb
                     outlinePaint.strokeWidth = PASSED_ROUTE_INNER_WIDTH_PX
                     outlinePaint.strokeCap = Paint.Cap.ROUND
                     outlinePaint.strokeJoin = Paint.Join.ROUND
@@ -1239,7 +1257,7 @@ class CarMapOverlayRenderer {
                 val geoPoints = toGeoPointsList(forwardPts)
                 val casingPoly = Polyline(map).apply {
                     setPoints(geoPoints)
-                    outlinePaint.color = ACTIVE_ROUTE_CASING_COLOR_ARGB
+                    outlinePaint.color = activeRouteCasingArgb
                     outlinePaint.strokeWidth = ACTIVE_ROUTE_CASING_WIDTH_PX
                     outlinePaint.strokeCap = Paint.Cap.ROUND
                     outlinePaint.strokeJoin = Paint.Join.ROUND
@@ -4049,9 +4067,12 @@ class CarMapOverlayRenderer {
         private fun packGridCell(latIdx: Long, lngIdx: Long): Long =
             (latIdx shl 32) xor (lngIdx and 0xFFFF_FFFFL)
 
-        fun resolveActiveRouteColorArgb(): Int {
-            val runtime = com.example.theme.RuntimeThemeResolver.current()
-            return if (!runtime.isBanditOverride && runtime.isCustomOrNonDefaultActive) {
+        fun resolveActiveRouteColorArgb(
+            runtime: com.example.theme.ResolvedRuntimeTheme = com.example.theme.RuntimeThemeResolver.current()
+        ): Int {
+            return if (!runtime.isBanditOverride &&
+                (runtime.isCustomOrNonDefaultActive || runtime.isFullUiThemeActive)
+            ) {
                 runtime.routeColorArgb
             } else {
                 ACTIVE_ROUTE_PRIMARY_CYAN_ARGB
@@ -4179,12 +4200,14 @@ class CarMapOverlayRenderer {
             routePoints: List<LatLngPoint>,
             threatSegments: List<ThreatRouteSegment>,
             activeRouteColorArgb: Int = ACTIVE_ROUTE_PRIMARY_CYAN_ARGB,
+            routeStyleKey: Int = 0,
             carPoint: LatLngPoint? = null,
             carHeadingDeg: Double? = null,
             preservedTraversedPoints: List<LatLngPoint> = emptyList()
         ): Int {
             var hash = routePoints.size
             hash = 31 * hash + activeRouteColorArgb
+            hash = 31 * hash + routeStyleKey
             if (routePoints.isNotEmpty()) {
                 val first = routePoints.first()
                 val last = routePoints.last()

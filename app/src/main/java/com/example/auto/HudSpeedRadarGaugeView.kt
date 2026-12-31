@@ -60,6 +60,9 @@ class HudSpeedRadarGaugeView @JvmOverloads constructor(
     private var useMetricUnits: Boolean = false
     private var isNightTheme: Boolean = true
     private var isCompactLowDpiMode: Boolean = false
+    private var isBanditTheme: Boolean = false
+    private var fullUiTheme: com.example.state.FullUiTheme = com.example.state.FullUiTheme.OG
+    private var fullUiTokens: com.example.theme.FullUiThemeTokens? = null
     internal var lastObservedBogeyCount: Int = 0
         private set
 
@@ -137,16 +140,28 @@ class HudSpeedRadarGaugeView @JvmOverloads constructor(
             unidenState = unidenState,
             isMuted = isMuted
         )
+        val nextIsBandit = com.example.state.RadarAppState.banditModeEnabled.value
+        val nextFullUiTheme = com.example.state.RadarAppState.settings.value.fullUiTheme
+        val nextFullUiTokens = if (!nextIsBandit && nextFullUiTheme != com.example.state.FullUiTheme.OG) {
+            com.example.theme.FullUiThemeCatalog.tokens(nextFullUiTheme, isNight)
+        } else {
+            null
+        }
         if (nextSnapshot == snapshot &&
             normalizedBogeyCount == lastObservedBogeyCount &&
             isNight == this.isNightTheme &&
-            useMetricUnits == this.useMetricUnits
+            useMetricUnits == this.useMetricUnits &&
+            nextIsBandit == this.isBanditTheme &&
+            nextFullUiTheme == this.fullUiTheme
         ) {
             return
         }
         this.lastObservedBogeyCount = normalizedBogeyCount
         this.useMetricUnits = useMetricUnits
         this.isNightTheme = isNight
+        this.isBanditTheme = nextIsBandit
+        this.fullUiTheme = nextFullUiTheme
+        this.fullUiTokens = nextFullUiTokens
         this.snapshot = nextSnapshot
         invalidate()
     }
@@ -266,24 +281,26 @@ class HudSpeedRadarGaugeView @JvmOverloads constructor(
         numericTextSizePx: Float,
         maxTextW: Float
     ) {
-        val corner = 9f * density
+        val corner = (fullUiTokens?.cardCornerRadiusDp?.toFloat() ?: 9f) * density
         val scale = effectiveTextScale
         boxRect.set(left, top, left + width, top + height)
 
-        fillPaint.color = Color.WHITE
+        fillPaint.color = fullUiTokens?.hudSurfaceArgb ?: Color.WHITE
         canvas.drawRoundRect(boxRect, corner, corner, fillPaint)
 
+        val normalTextColor = fullUiTokens?.textPrimaryArgb ?: Color.rgb(15, 23, 42)
+        val normalBorderColor = fullUiTokens?.outlineArgb ?: Color.rgb(203, 213, 225)
         val (textColor, borderColor) = when (snapshot.speedZone) {
-            SpeedZone.NORMAL -> Color.rgb(15, 23, 42) to Color.rgb(203, 213, 225)
+            SpeedZone.NORMAL -> normalTextColor to normalBorderColor
             SpeedZone.WARNING_ORANGE -> Color.rgb(230, 81, 0) to Color.rgb(251, 140, 0)
             SpeedZone.DANGER_RED -> Color.rgb(213, 0, 0) to Color.rgb(255, 59, 92)
         }
-        borderPaint.strokeWidth = 2f * density
+        borderPaint.strokeWidth = (fullUiTokens?.cardBorderWidthDp ?: 2f) * density
         borderPaint.color = borderColor
         canvas.drawRoundRect(boxRect, corner, corner, borderPaint)
 
         val cx = left + width / 2f
-        labelPaint.color = Color.rgb(15, 23, 42)
+        labelPaint.color = fullUiTokens?.textSecondaryArgb ?: Color.rgb(15, 23, 42)
         AutoHudTextFit.fitSingleLinePaintTextSize(
             paint = labelPaint,
             text = "SPEED",
@@ -297,7 +314,7 @@ class HudSpeedRadarGaugeView @JvmOverloads constructor(
         monoBoldPaint.textSize = numericTextSizePx
         canvas.drawText(speedStr, cx, top + height * 0.67f, monoBoldPaint)
 
-        labelPaint.color = Color.rgb(15, 23, 42)
+        labelPaint.color = fullUiTokens?.textSecondaryArgb ?: Color.rgb(15, 23, 42)
         AutoHudTextFit.fitSingleLinePaintTextSize(
             paint = labelPaint,
             text = unitStr,
@@ -319,19 +336,21 @@ class HudSpeedRadarGaugeView @JvmOverloads constructor(
         numericTextSizePx: Float,
         maxTextW: Float
     ) {
-        val corner = 9f * density
+        val corner = (fullUiTokens?.cardCornerRadiusDp?.toFloat() ?: 9f) * density
         val scale = effectiveTextScale
         boxRect.set(left, top, left + width, top + height)
 
-        fillPaint.color = Color.BLACK
+        fillPaint.color = fullUiTokens?.hudInnerSurfaceArgb ?: Color.BLACK
         canvas.drawRoundRect(boxRect, corner, corner, fillPaint)
 
-        borderPaint.strokeWidth = 1.5f * density
-        borderPaint.color = Color.rgb(226, 232, 240)
+        borderPaint.strokeWidth = (fullUiTokens?.cardBorderWidthDp ?: 1.5f) * density
+        borderPaint.color = fullUiTokens?.let {
+            com.example.theme.FullUiThemeCatalog.withAlpha(it.accentArgb, 190)
+        } ?: Color.rgb(226, 232, 240)
         canvas.drawRoundRect(boxRect, corner, corner, borderPaint)
 
         val cx = left + width / 2f
-        labelPaint.color = Color.rgb(203, 213, 225)
+        labelPaint.color = fullUiTokens?.textSecondaryArgb ?: Color.rgb(203, 213, 225)
         AutoHudTextFit.fitSingleLinePaintTextSize(
             paint = labelPaint,
             text = "LIMIT",
@@ -341,11 +360,11 @@ class HudSpeedRadarGaugeView @JvmOverloads constructor(
         )
         canvas.drawText("LIMIT", cx, top + 14.5f * density, labelPaint)
 
-        monoBoldPaint.color = Color.WHITE
+        monoBoldPaint.color = fullUiTokens?.textPrimaryArgb ?: Color.WHITE
         monoBoldPaint.textSize = numericTextSizePx
         canvas.drawText(limitStr, cx, top + height * 0.67f, monoBoldPaint)
 
-        labelPaint.color = Color.rgb(148, 163, 184)
+        labelPaint.color = fullUiTokens?.textMutedArgb ?: Color.rgb(148, 163, 184)
         AutoHudTextFit.fitSingleLinePaintTextSize(
             paint = labelPaint,
             text = unitStr,

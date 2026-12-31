@@ -546,10 +546,22 @@ class AutoTelemetryGaugeView @JvmOverloads constructor(
         }
     }
 
+    private fun fullUiTokensFor(
+        runtimeTheme: com.example.theme.ResolvedRuntimeTheme,
+        isNight: Boolean
+    ): com.example.theme.FullUiThemeTokens? {
+        return if (runtimeTheme.isFullUiThemeActive && !runtimeTheme.isBanditOverride) {
+            com.example.theme.FullUiThemeCatalog.tokens(runtimeTheme.fullUiTheme, isNight)
+        } else {
+            null
+        }
+    }
+
     private fun drawWideAltimeterBar(canvas: Canvas, w: Float, h: Float) {
         val runtimeTheme = RuntimeThemeResolver.current()
         val isBandit = runtimeTheme.isBanditOverride
-        val isCustom = !isBandit && runtimeTheme.isCustomOrNonDefaultActive
+        val isCustom = !isBandit && (runtimeTheme.isCustomOrNonDefaultActive || runtimeTheme.isFullUiThemeActive)
+        val fullUiTokens = fullUiTokensFor(runtimeTheme, isNightTheme)
         val effectiveNight = isNightTheme || isBandit
         val banditGold = Color.rgb(212, 175, 55)         // #D4AF37
         val banditGlossBlack = Color.argb(244, 9, 9, 11) // #09090B
@@ -565,6 +577,7 @@ class AutoTelemetryGaugeView @JvmOverloads constructor(
 
         val bgColor = when {
             isBandit -> banditGlossBlack
+            fullUiTokens != null -> fullUiTokens.hudSurfaceArgb
             isCustom && isNightTheme -> Color.argb(
                 238,
                 Color.red(runtimeTheme.cardSurfaceArgb),
@@ -576,18 +589,22 @@ class AutoTelemetryGaugeView @JvmOverloads constructor(
         }
         val accentColor = when {
             isBandit -> banditGold
+            fullUiTokens != null -> fullUiTokens.accentArgb
             isCustom -> if (isNightTheme) runtimeTheme.altimeterLineArgb else adaptDayAccent(runtimeTheme.altimeterLineArgb)
             isNightTheme -> Color.rgb(16, 185, 129)
             else -> Color.rgb(5, 150, 105)
         }
         val borderColor = when {
             isBandit -> banditGold
+            fullUiTokens != null -> fullUiTokens.hudStrokeArgb
             isCustom && isNightTheme -> runtimeTheme.borderArgb
             else -> accentColor
         }
-        val primaryTextColor = if (effectiveNight) Color.WHITE else Color.rgb(15, 23, 42)
+        val primaryTextColor = fullUiTokens?.textPrimaryArgb
+            ?: if (effectiveNight) Color.WHITE else Color.rgb(15, 23, 42)
         val secondaryTextColor = when {
             isBandit -> Color.rgb(245, 226, 168)
+            fullUiTokens != null -> fullUiTokens.textSecondaryArgb
             isNightTheme -> Color.rgb(226, 232, 240)
             else -> Color.rgb(15, 23, 42)
         }
@@ -654,7 +671,8 @@ class AutoTelemetryGaugeView @JvmOverloads constructor(
         val isGForce = visibleFace == ActiveTelemetryGauge.G_FORCE
         val runtimeTheme = RuntimeThemeResolver.current()
         val isBandit = runtimeTheme.isBanditOverride
-        val isCustom = !isBandit && runtimeTheme.isCustomOrNonDefaultActive
+        val isCustom = !isBandit && (runtimeTheme.isCustomOrNonDefaultActive || runtimeTheme.isFullUiThemeActive)
+        val fullUiTokens = fullUiTokensFor(runtimeTheme, isNightTheme)
         val effectiveNight = isNightTheme || isBandit
         val banditGold = Color.rgb(212, 175, 55)         // #D4AF37
         val banditGlossBlack = Color.argb(244, 9, 9, 11) // #09090B
@@ -671,6 +689,7 @@ class AutoTelemetryGaugeView @JvmOverloads constructor(
 
         val bgColor = when {
             isBandit -> banditGlossBlack
+            fullUiTokens != null -> fullUiTokens.hudSurfaceArgb
             isCustom && isNightTheme -> Color.argb(
                 238,
                 Color.red(runtimeTheme.cardSurfaceArgb),
@@ -682,6 +701,7 @@ class AutoTelemetryGaugeView @JvmOverloads constructor(
         }
         val accentColor = when {
             isBandit -> banditGold
+            fullUiTokens != null -> fullUiTokens.accentArgb
             isCustom && isGForce -> if (isNightTheme) runtimeTheme.gForceTrailArgb else adaptDayAccent(runtimeTheme.gForceTrailArgb)
             isCustom -> if (isNightTheme) runtimeTheme.altimeterLineArgb else adaptDayAccent(runtimeTheme.altimeterLineArgb)
             isGForce -> if (isNightTheme) Color.rgb(56, 189, 248) else Color.rgb(2, 132, 199)
@@ -689,12 +709,15 @@ class AutoTelemetryGaugeView @JvmOverloads constructor(
         }
         val borderColor = when {
             isBandit -> banditGold
+            fullUiTokens != null -> fullUiTokens.hudStrokeArgb
             isCustom && isNightTheme -> runtimeTheme.borderArgb
             else -> accentColor
         }
-        val primaryTextColor = if (effectiveNight) Color.WHITE else Color.rgb(15, 23, 42)
+        val primaryTextColor = fullUiTokens?.textPrimaryArgb
+            ?: if (effectiveNight) Color.WHITE else Color.rgb(15, 23, 42)
         val secondaryTextColor = when {
             isBandit -> Color.rgb(245, 226, 168)
+            fullUiTokens != null -> fullUiTokens.textSecondaryArgb
             isNightTheme -> Color.rgb(226, 232, 240)
             else -> Color.rgb(15, 23, 42)
         }

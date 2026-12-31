@@ -1774,6 +1774,14 @@ internal class RadarNavHudBinder(
         screen.hudContainer = overlay
 
         val density = screen.viewportMetrics.surfaceDensity
+        val initialFullUiTheme = RadarAppState.settings.value.fullUiTheme
+        val initialFullUiTokens = if (!RadarAppState.banditModeEnabled.value &&
+            initialFullUiTheme != com.example.state.FullUiTheme.OG
+        ) {
+            com.example.theme.FullUiThemeCatalog.tokens(initialFullUiTheme, initialIsDark)
+        } else {
+            null
+        }
 
         // ── 1.1 Persistent Top Row (Top-Left Turn + NEXT/THEN + Hazard Column | 16-24dp Gap | Top-Right SESSION Card) ──
         val topBarStack = LinearLayout(carContext).apply {
@@ -2119,10 +2127,25 @@ internal class RadarNavHudBinder(
             )
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = 10f * density
-                // High-contrast dark translucent pill/scrim (#CC0B0F17) for satellite legibility
-                setColor(0xCC0B0F17.toInt())
-                setStroke((1f * density).toInt().coerceAtLeast(1), Color.argb(145, 56, 189, 248))
+                cornerRadius = (initialFullUiTokens?.controlCornerRadiusDp?.toFloat() ?: 10f) * density
+                when {
+                    RadarAppState.banditModeEnabled.value -> {
+                        setColor(Color.argb(238, 9, 9, 11))
+                        setStroke((2.5f * density).roundToInt().coerceAtLeast(1), Color.rgb(212, 175, 55))
+                    }
+                    initialFullUiTokens != null -> {
+                        setColor(initialFullUiTokens.hudSurfaceArgb)
+                        setStroke(
+                            (initialFullUiTokens.cardBorderWidthDp * density).roundToInt().coerceAtLeast(1),
+                            com.example.theme.FullUiThemeCatalog.withAlpha(initialFullUiTokens.accentArgb, 150)
+                        )
+                    }
+                    else -> {
+                        // High-contrast dark translucent pill/scrim (#CC0B0F17) for satellite legibility
+                        setColor(0xCC0B0F17.toInt())
+                        setStroke((1f * density).toInt().coerceAtLeast(1), Color.argb(145, 56, 189, 248))
+                    }
+                }
             }
             visibility = View.GONE
         }
@@ -6224,14 +6247,26 @@ internal class RadarNavHudBinder(
         val isBandit = RadarAppState.banditModeEnabled.value
         val banditGold = Color.rgb(212, 175, 55)         // #D4AF37
         val banditGlossBlack = Color.argb(242, 9, 9, 11) // #09090B
+        val initialFullUiTokens = if (!isBandit && currentSettings.fullUiTheme != com.example.state.FullUiTheme.OG) {
+            com.example.theme.FullUiThemeCatalog.tokens(currentSettings.fullUiTheme, isNight)
+        } else {
+            null
+        }
 
         val bg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = 14f * density
+            cornerRadius = (initialFullUiTokens?.cardCornerRadiusDp?.toFloat() ?: 14f) * density
             when {
                 isBandit -> {
                     setColor(banditGlossBlack)
                     setStroke((2.5f * density).roundToInt().coerceAtLeast(1), banditGold)
+                }
+                initialFullUiTokens != null -> {
+                    setColor(initialFullUiTokens.hudSurfaceArgb)
+                    setStroke(
+                        (initialFullUiTokens.cardBorderWidthDp * density).roundToInt().coerceAtLeast(1),
+                        initialFullUiTokens.hudStrokeArgb
+                    )
                 }
                 isNight -> {
                     setColor(Color.argb(220, 11, 17, 30))
@@ -6335,7 +6370,7 @@ internal class RadarNavHudBinder(
         val sabreView = TextView(context).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            setTextColor(Color.rgb(226, 232, 240)) // #E2E8F0
+            setTextColor(initialFullUiTokens?.textPrimaryArgb ?: Color.rgb(226, 232, 240)) // #E2E8F0
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
             includeFontPadding = false
@@ -6347,10 +6382,16 @@ internal class RadarNavHudBinder(
             )
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = 10f * density
+                cornerRadius = (initialFullUiTokens?.controlCornerRadiusDp?.toFloat() ?: 10f) * density
                 if (isBandit) {
                     setColor(Color.argb(235, 9, 9, 11))
                     setStroke((1.2f * density).roundToInt().coerceAtLeast(1), banditGold)
+                } else if (initialFullUiTokens != null) {
+                    setColor(initialFullUiTokens.hudInnerSurfaceArgb)
+                    setStroke(
+                        (initialFullUiTokens.cardBorderWidthDp * density).roundToInt().coerceAtLeast(1),
+                        com.example.theme.FullUiThemeCatalog.withAlpha(initialFullUiTokens.outlineArgb, 135)
+                    )
                 } else {
                     setColor(0xCC0B0F17.toInt())
                     setStroke((1f * density).toInt().coerceAtLeast(1), Color.argb(92, 148, 163, 184))
@@ -6367,12 +6408,16 @@ internal class RadarNavHudBinder(
         val voiceView = TextView(context).apply {
             textSize = 13.5f
             setTypeface(Typeface.DEFAULT_BOLD)
-            setTextColor(if (isNight || isBandit) Color.rgb(0, 230, 118) else Color.rgb(2, 132, 199))
+            setTextColor(
+                initialFullUiTokens?.accentArgb
+                    ?: if (isNight || isBandit) Color.rgb(0, 230, 118) else Color.rgb(2, 132, 199)
+            )
             visibility = View.GONE
         }
 
         screen.lastHudOverlayIsNight = isNight
         screen.lastHudOverlayBanditMode = isBandit
+        screen.lastHudOverlayFullUiTheme = currentSettings.fullUiTheme
         screen.hudGaugeView = gaugeView
         screen.autoTelemetryGaugeView = telemetryView
         screen.autoAltimeterGaugeView = altimeterView
@@ -6450,18 +6495,35 @@ internal class RadarNavHudBinder(
         val isBandit = RadarAppState.banditModeEnabled.value
         val banditGold = Color.rgb(212, 175, 55)         // #D4AF37
         val banditGlossBlack = Color.argb(242, 9, 9, 11) // #09090B
+        val fullUiTheme = currentSettings.fullUiTheme
+        val fullUiTokens = if (!isBandit && fullUiTheme != com.example.state.FullUiTheme.OG) {
+            com.example.theme.FullUiThemeCatalog.tokens(fullUiTheme, isNight)
+        } else {
+            null
+        }
 
-        if (screen.lastHudOverlayIsNight != isNight || screen.lastHudOverlayBanditMode != isBandit) {
+        if (screen.lastHudOverlayIsNight != isNight ||
+            screen.lastHudOverlayBanditMode != isBandit ||
+            screen.lastHudOverlayFullUiTheme != fullUiTheme
+        ) {
             screen.lastHudOverlayIsNight = isNight
             screen.lastHudOverlayBanditMode = isBandit
+            screen.lastHudOverlayFullUiTheme = fullUiTheme
             val density = screen.carContext.resources.displayMetrics.density
             screen.hudContainer?.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = 14f * density
+                cornerRadius = (fullUiTokens?.cardCornerRadiusDp?.toFloat() ?: 14f) * density
                 when {
                     isBandit -> {
                         setColor(banditGlossBlack)
                         setStroke((2.5f * density).roundToInt().coerceAtLeast(1), banditGold)
+                    }
+                    fullUiTokens != null -> {
+                        setColor(fullUiTokens.hudSurfaceArgb)
+                        setStroke(
+                            (fullUiTokens.cardBorderWidthDp * density).roundToInt().coerceAtLeast(1),
+                            fullUiTokens.hudStrokeArgb
+                        )
                     }
                     isNight -> {
                         setColor(Color.argb(226, 11, 17, 30))
@@ -6475,10 +6537,16 @@ internal class RadarNavHudBinder(
             }
             screen.compactBottomTickerText?.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = 10f * density
+                cornerRadius = (fullUiTokens?.controlCornerRadiusDp?.toFloat() ?: 10f) * density
                 if (isBandit) {
                     setColor(Color.argb(238, 9, 9, 11))
                     setStroke((2.5f * density).roundToInt().coerceAtLeast(1), banditGold)
+                } else if (fullUiTokens != null) {
+                    setColor(fullUiTokens.hudSurfaceArgb)
+                    setStroke(
+                        (fullUiTokens.cardBorderWidthDp * density).roundToInt().coerceAtLeast(1),
+                        com.example.theme.FullUiThemeCatalog.withAlpha(fullUiTokens.accentArgb, 150)
+                    )
                 } else {
                     setColor(0xCC0B0F17.toInt())
                     setStroke((1f * density).toInt().coerceAtLeast(1), Color.argb(145, 56, 189, 248))
@@ -6486,18 +6554,25 @@ internal class RadarNavHudBinder(
             }
             sabreView.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = 10f * density
+                cornerRadius = (fullUiTokens?.controlCornerRadiusDp?.toFloat() ?: 10f) * density
                 if (isBandit) {
                     setColor(Color.argb(235, 9, 9, 11))
                     setStroke((1.2f * density).roundToInt().coerceAtLeast(1), banditGold)
+                } else if (fullUiTokens != null) {
+                    setColor(fullUiTokens.hudInnerSurfaceArgb)
+                    setStroke(
+                        (fullUiTokens.cardBorderWidthDp * density).roundToInt().coerceAtLeast(1),
+                        com.example.theme.FullUiThemeCatalog.withAlpha(fullUiTokens.outlineArgb, 135)
+                    )
                 } else {
                     setColor(0xCC0B0F17.toInt())
                     setStroke((1f * density).toInt().coerceAtLeast(1), Color.argb(92, 148, 163, 184))
                 }
             }
-            sabreView.setTextColor(Color.rgb(226, 232, 240))
+            sabreView.setTextColor(fullUiTokens?.textPrimaryArgb ?: Color.rgb(226, 232, 240))
             screen.tripSummaryOverlay?.refreshTheme(isNight)
             screen.topLeftTurnStackView?.refreshTheme(isNight)
+            screen.routeOverviewOverlay?.applyTheme(isNight)
             screen.quickReportButton?.applyTheme(isNight)
             screen.fasterRoutePromptView?.applyTheme(isNight)
             screen.incidentReportOverlay?.applyTheme(isNight)
@@ -6688,7 +6763,8 @@ internal class RadarNavHudBinder(
             if (voiceView.visibility == View.VISIBLE) {
                 val targetColor = when (screen.voiceState) {
                     is VoiceListeningState.Listening -> Color.rgb(0, 230, 118)
-                    else -> if (isNight) Color.rgb(0, 229, 255) else Color.rgb(2, 132, 199)
+                    else -> fullUiTokens?.accentArgb
+                        ?: if (isNight) Color.rgb(0, 229, 255) else Color.rgb(2, 132, 199)
                 }
                 voiceView.setTextColor(targetColor)
             }
@@ -6793,6 +6869,7 @@ internal class RadarNavHudBinder(
         screen.reportOverlayAutoDismissJob = null
         screen.lastHudOverlayIsNight = null
         screen.lastHudOverlayBanditMode = null
+        screen.lastHudOverlayFullUiTheme = null
     }
 }
 
