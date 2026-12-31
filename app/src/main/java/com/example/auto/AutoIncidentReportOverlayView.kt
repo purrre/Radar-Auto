@@ -110,6 +110,18 @@ class AutoQuickReportButtonView(context: Context) : LinearLayout(context) {
         }
         val banditGold = Color.rgb(212, 175, 55)         // #D4AF37
         val banditGlossBlack = Color.argb(244, 9, 9, 11) // #09090B
+        val typefaceTheme = if (fullUiTokens != null) runtimeTheme.fullUiTheme else com.example.state.FullUiTheme.OG
+        labelView.typeface = com.example.theme.FullUiTypefaceCatalog.typeface(
+            typefaceTheme,
+            com.example.theme.FullUiTypefaceRole.LABEL
+        )
+        labelView.letterSpacing = when (typefaceTheme) {
+            com.example.state.FullUiTheme.OG -> 0.05f
+            com.example.state.FullUiTheme.WAZE_STYLE -> 0.04f
+            com.example.state.FullUiTheme.GOOGLE_MAPS_STYLE -> 0.01f
+            com.example.state.FullUiTheme.APPLE_MAPS_STYLE -> 0.0f
+            com.example.state.FullUiTheme.SIGNATURE -> 0.10f
+        }
         bgDrawable.cornerRadius = dp((fullUiTokens?.controlCornerRadiusDp ?: 14).toFloat()).toFloat()
         when {
             isBandit -> {
@@ -293,6 +305,30 @@ class AutoIncidentReportOverlayView(context: Context) : LinearLayout(context) {
         }
         val banditGold = Color.rgb(212, 175, 55)         // #D4AF37
         val banditGlossBlack = Color.argb(246, 9, 9, 11) // #09090B
+        val typefaceTheme = if (fullUiTokens != null) runtimeTheme.fullUiTheme else com.example.state.FullUiTheme.OG
+        headerView.typeface = com.example.theme.FullUiTypefaceCatalog.typeface(
+            typefaceTheme,
+            com.example.theme.FullUiTypefaceRole.LABEL
+        )
+        cancelButtonView.typeface = com.example.theme.FullUiTypefaceCatalog.typeface(
+            typefaceTheme,
+            com.example.theme.FullUiTypefaceRole.LABEL
+        )
+        optionViews.forEach { (_, tile) ->
+            tile.typeface = com.example.theme.FullUiTypefaceCatalog.typeface(
+                typefaceTheme,
+                com.example.theme.FullUiTypefaceRole.EMPHASIS
+            )
+        }
+        val themedLetterSpacing = when (typefaceTheme) {
+            com.example.state.FullUiTheme.OG -> 0.06f
+            com.example.state.FullUiTheme.WAZE_STYLE -> 0.04f
+            com.example.state.FullUiTheme.GOOGLE_MAPS_STYLE -> 0.015f
+            com.example.state.FullUiTheme.APPLE_MAPS_STYLE -> 0.0f
+            com.example.state.FullUiTheme.SIGNATURE -> 0.11f
+        }
+        headerView.letterSpacing = themedLetterSpacing
+        cancelButtonView.letterSpacing = themedLetterSpacing
         cardBackgroundDrawable.cornerRadius = dp((fullUiTokens?.cardCornerRadiusDp ?: 18).toFloat()).toFloat()
         cancelBackgroundDrawable.cornerRadius = dp((fullUiTokens?.controlCornerRadiusDp ?: 12).toFloat()).toFloat()
         optionViews.forEach { (_, tile) ->

@@ -67,11 +67,23 @@ class HudSpeedRadarGaugeView @JvmOverloads constructor(
         private set
 
     val isCompactLowDpi: Boolean get() = isCompactLowDpiMode
+    private val fullUiGaugeWidthScale: Float
+        get() = if (fullUiTokens == null) {
+            1f
+        } else {
+            com.example.theme.FullUiLayoutCatalog.spec(fullUiTheme).aaGaugeWidthScale
+        }
+    private val fullUiGaugeHeightScale: Float
+        get() = if (fullUiTokens == null) {
+            1f
+        } else {
+            com.example.theme.FullUiLayoutCatalog.spec(fullUiTheme).aaGaugeHeightScale
+        }
     val tileWidthDp: Float
-        get() = (if (isCompactLowDpiMode) COMPACT_TILE_WIDTH_DP else STANDARD_TILE_WIDTH_DP)
+        get() = ((if (isCompactLowDpiMode) COMPACT_TILE_WIDTH_DP else STANDARD_TILE_WIDTH_DP) * fullUiGaugeWidthScale)
             .coerceAtLeast(MIN_TILE_WIDTH_DP)
     val tileHeightDp: Float
-        get() = if (isCompactLowDpiMode) COMPACT_TILE_HEIGHT_DP else TILE_HEIGHT_DP
+        get() = (if (isCompactLowDpiMode) COMPACT_TILE_HEIGHT_DP else TILE_HEIGHT_DP) * fullUiGaugeHeightScale
     val effectiveTextScale: Float
         get() = if (isCompactLowDpiMode) {
             AutoHudTextFit.COMPACT_LOW_DPI_TEXT_SCALE
@@ -163,7 +175,20 @@ class HudSpeedRadarGaugeView @JvmOverloads constructor(
         this.fullUiTheme = nextFullUiTheme
         this.fullUiTokens = nextFullUiTokens
         this.snapshot = nextSnapshot
+        applyFullUiTypefaces()
         invalidate()
+    }
+
+    private fun applyFullUiTypefaces() {
+        val effectiveTheme = if (fullUiTokens != null) fullUiTheme else com.example.state.FullUiTheme.OG
+        monoBoldPaint.typeface = com.example.theme.FullUiTypefaceCatalog.typeface(
+            effectiveTheme,
+            com.example.theme.FullUiTypefaceRole.TELEMETRY
+        )
+        labelPaint.typeface = com.example.theme.FullUiTypefaceCatalog.typeface(
+            effectiveTheme,
+            com.example.theme.FullUiTypefaceRole.LABEL
+        )
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {

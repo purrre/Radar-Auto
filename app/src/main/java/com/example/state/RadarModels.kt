@@ -820,22 +820,22 @@ enum class FullUiTheme(
     WAZE_STYLE(
         label = "Waze Style",
         shortLabel = "Waze",
-        description = "Dark charcoal cartography, cyan route ribbon, rounded cards, and playful badges."
+        description = "A playful hazard-first driving feed with bubbly controls, wide cyan guidance, and compact head-unit clusters."
     ),
     GOOGLE_MAPS_STYLE(
         label = "Google Maps Style",
         shortLabel = "Google",
-        description = "Crisp high-contrast surfaces, pill controls, and a bold royal-blue route."
+        description = "A navigation-first Material layout with layered floating controls, structured cards, and bold royal-blue guidance."
     ),
     APPLE_MAPS_STYLE(
         label = "Apple Maps Style",
         shortLabel = "Apple",
-        description = "Muted modern cartography with frosted surfaces and refined blue guidance."
+        description = "A reduced-clutter minimal cockpit with frosted controls, generous whitespace, slim guidance, and refined hierarchy."
     ),
     SIGNATURE(
         label = "Signature",
         shortLabel = "Signature",
-        description = "RadarHUD's flagship aurora cockpit with deep-space panels and violet guidance."
+        description = "RadarHUD's flagship command deck with angular aurora panels, asymmetric telemetry, and precision violet guidance."
     );
 
     fun next(): FullUiTheme {

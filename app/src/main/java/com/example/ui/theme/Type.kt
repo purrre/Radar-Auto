@@ -5,8 +5,10 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.state.FullUiTheme
 
 import com.example.theme.ThemeFontFamily
 
@@ -55,6 +57,113 @@ fun buildCockpitTypography(
         titleLarge = RadarHudTypography.titleLarge.copy(fontFamily = headerFamily),
         labelMedium = RadarHudTypography.labelMedium.copy(fontFamily = telemetryFamily),
         labelSmall = RadarHudTypography.labelSmall.copy(fontFamily = telemetryFamily)
+    )
+}
+
+private fun restyleText(
+    style: TextStyle,
+    family: FontFamily,
+    weight: FontWeight? = null,
+    sizeFactor: Float = 1.0f,
+    letterSpacingFactor: Float = 1.0f
+): TextStyle {
+    val scaledSize = if (style.fontSize == TextUnit.Unspecified) style.fontSize else (style.fontSize.value * sizeFactor).sp
+    val scaledLineHeight = if (style.lineHeight == TextUnit.Unspecified) style.lineHeight else (style.lineHeight.value * sizeFactor).sp
+    val scaledTracking = if (style.letterSpacing == TextUnit.Unspecified) {
+        style.letterSpacing
+    } else {
+        (style.letterSpacing.value * letterSpacingFactor).sp
+    }
+    return style.copy(
+        fontFamily = family,
+        fontWeight = weight ?: style.fontWeight,
+        fontSize = scaledSize,
+        lineHeight = scaledLineHeight,
+        letterSpacing = scaledTracking
+    )
+}
+
+private fun restyleTypography(
+    headerFamily: FontFamily,
+    bodyFamily: FontFamily,
+    telemetryFamily: FontFamily,
+    headerWeight: FontWeight,
+    titleWeight: FontWeight,
+    labelWeight: FontWeight,
+    headerScale: Float = 1.0f,
+    bodyScale: Float = 1.0f,
+    trackingScale: Float = 1.0f
+): Typography {
+    val base = RadarHudTypography
+    return base.copy(
+        displayLarge = restyleText(base.displayLarge, headerFamily, headerWeight, headerScale, trackingScale),
+        displayMedium = restyleText(base.displayMedium, headerFamily, headerWeight, headerScale, trackingScale),
+        displaySmall = restyleText(base.displaySmall, headerFamily, headerWeight, headerScale, trackingScale),
+        headlineLarge = restyleText(base.headlineLarge, headerFamily, headerWeight, headerScale, trackingScale),
+        headlineMedium = restyleText(base.headlineMedium, headerFamily, headerWeight, headerScale, trackingScale),
+        headlineSmall = restyleText(base.headlineSmall, headerFamily, headerWeight, headerScale, trackingScale),
+        titleLarge = restyleText(base.titleLarge, headerFamily, titleWeight, 1.0f, trackingScale),
+        titleMedium = restyleText(base.titleMedium, bodyFamily, titleWeight, bodyScale, trackingScale),
+        titleSmall = restyleText(base.titleSmall, bodyFamily, titleWeight, bodyScale, trackingScale),
+        bodyLarge = restyleText(base.bodyLarge, bodyFamily, null, bodyScale, trackingScale),
+        bodyMedium = restyleText(base.bodyMedium, bodyFamily, null, bodyScale, trackingScale),
+        bodySmall = restyleText(base.bodySmall, bodyFamily, null, bodyScale, trackingScale),
+        labelLarge = restyleText(base.labelLarge, telemetryFamily, labelWeight, 1.0f, trackingScale),
+        labelMedium = restyleText(base.labelMedium, telemetryFamily, labelWeight, 1.0f, trackingScale),
+        labelSmall = restyleText(base.labelSmall, telemetryFamily, labelWeight, 1.0f, trackingScale)
+    )
+}
+
+/**
+ * Complete typography hierarchy for built-in frontend overhauls. These are intentionally
+ * more than font-family swaps: scale, weight, telemetry treatment, and tracking all change.
+ * OG returns the untouched legacy RadarHUD typography exactly.
+ */
+fun buildFullUiTypography(theme: FullUiTheme): Typography = when (theme) {
+    FullUiTheme.OG -> RadarHudTypography
+    FullUiTheme.WAZE_STYLE -> restyleTypography(
+        headerFamily = BodyFontFamily,
+        bodyFamily = BodyFontFamily,
+        telemetryFamily = BodyFontFamily,
+        headerWeight = FontWeight.Bold,
+        titleWeight = FontWeight.Bold,
+        labelWeight = FontWeight.SemiBold,
+        headerScale = 1.06f,
+        bodyScale = 1.02f,
+        trackingScale = 0.72f
+    )
+    FullUiTheme.GOOGLE_MAPS_STYLE -> restyleTypography(
+        headerFamily = FontFamily.SansSerif,
+        bodyFamily = FontFamily.SansSerif,
+        telemetryFamily = FontFamily.SansSerif,
+        headerWeight = FontWeight.Bold,
+        titleWeight = FontWeight.Medium,
+        labelWeight = FontWeight.Medium,
+        headerScale = 0.98f,
+        bodyScale = 1.0f,
+        trackingScale = 0.45f
+    )
+    FullUiTheme.APPLE_MAPS_STYLE -> restyleTypography(
+        headerFamily = FontFamily.SansSerif,
+        bodyFamily = FontFamily.SansSerif,
+        telemetryFamily = FontFamily.SansSerif,
+        headerWeight = FontWeight.SemiBold,
+        titleWeight = FontWeight.Medium,
+        labelWeight = FontWeight.Medium,
+        headerScale = 0.94f,
+        bodyScale = 0.97f,
+        trackingScale = 0.35f
+    )
+    FullUiTheme.SIGNATURE -> restyleTypography(
+        headerFamily = DisplayFontFamily,
+        bodyFamily = BodyFontFamily,
+        telemetryFamily = MonoFontFamily,
+        headerWeight = FontWeight.Bold,
+        titleWeight = FontWeight.SemiBold,
+        labelWeight = FontWeight.Bold,
+        headerScale = 1.02f,
+        bodyScale = 1.0f,
+        trackingScale = 1.18f
     )
 }
 

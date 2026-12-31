@@ -2317,6 +2317,8 @@ class TurnManeuverHudView(context: Context) : LinearLayout(context) {
         ) {
             return
         }
+        TurnManeuverArrowRenderer.applyDensityTypographyAndPadding(this)
+        applyEvHudTypography()
         applyStyling(isNight = isNight, imminent = lastIsImminent, recalculating = lastRecalculating, forceRefresh = true)
     }
 

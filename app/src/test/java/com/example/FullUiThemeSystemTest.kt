@@ -193,4 +193,83 @@ class FullUiThemeSystemTest {
         assertNotEquals(signature(routeStyleKey = 21), signature(routeStyleKey = 31))
     }
 
+    @Test
+    fun `layout catalog exposes structurally distinct phone map and Android Auto systems`() {
+        val specs = FullUiTheme.entries.map { theme ->
+            com.example.theme.FullUiLayoutCatalog.spec(theme)
+        }
+        assertEquals(5, specs.map { it.phoneCockpitLayout }.toSet().size)
+        assertEquals(5, specs.map { it.phoneMapChromeLayout }.toSet().size)
+        assertEquals(5, specs.map { it.autoHudLayout }.toSet().size)
+        assertEquals(5, specs.map { it.autoHudLayout.bottomOrder }.toSet().size)
+
+        val og = com.example.theme.FullUiLayoutCatalog.spec(FullUiTheme.OG)
+        assertEquals(com.example.theme.FullUiPhoneCockpitLayout.LEGACY, og.phoneCockpitLayout)
+        assertEquals(com.example.theme.FullUiPhoneMapChromeLayout.LEGACY, og.phoneMapChromeLayout)
+        assertEquals(com.example.theme.FullUiAutoHudLayout.LEGACY, og.autoHudLayout)
+        assertEquals(1.0f, og.aaTurnWidthScale, 0.0001f)
+        assertEquals(1.0f, og.aaSessionWidthScale, 0.0001f)
+        assertEquals(1.0f, og.routeWidthScale, 0.0001f)
+        assertFalse(og.routeUsesButtCap)
+
+        val apple = com.example.theme.FullUiLayoutCatalog.spec(FullUiTheme.APPLE_MAPS_STYLE)
+        assertTrue(apple.autoHudLayout.minimalChrome)
+        assertTrue(apple.routeWidthScale < og.routeWidthScale)
+
+        val signature = com.example.theme.FullUiLayoutCatalog.spec(FullUiTheme.SIGNATURE)
+        assertTrue(signature.autoHudLayout.commandDeck)
+        assertTrue(signature.autoHudLayout.sessionLeadsTopRow)
+        assertTrue(signature.routeUsesButtCap)
+        assertTrue(signature.aaGaugeWidthScale != og.aaGaugeWidthScale)
+        assertTrue(apple.aaGaugeWidthScale < og.aaGaugeWidthScale)
+    }
+
+    @Test
+    fun `typeface catalog supplies cached theme-specific font roles`() {
+        val ogTelemetry = com.example.theme.FullUiTypefaceCatalog.typeface(
+            FullUiTheme.OG,
+            com.example.theme.FullUiTypefaceRole.TELEMETRY
+        )
+        val wazeTelemetry = com.example.theme.FullUiTypefaceCatalog.typeface(
+            FullUiTheme.WAZE_STYLE,
+            com.example.theme.FullUiTypefaceRole.TELEMETRY
+        )
+        val signatureLabel = com.example.theme.FullUiTypefaceCatalog.typeface(
+            FullUiTheme.SIGNATURE,
+            com.example.theme.FullUiTypefaceRole.LABEL
+        )
+        val googleLabel = com.example.theme.FullUiTypefaceCatalog.typeface(
+            FullUiTheme.GOOGLE_MAPS_STYLE,
+            com.example.theme.FullUiTypefaceRole.LABEL
+        )
+
+        assertNotEquals(ogTelemetry, wazeTelemetry)
+        assertNotEquals(signatureLabel, googleLabel)
+        assertTrue(
+            com.example.theme.FullUiTypefaceCatalog.typeface(
+                FullUiTheme.APPLE_MAPS_STYLE,
+                com.example.theme.FullUiTypefaceRole.PRIMARY
+            ) === com.example.theme.FullUiTypefaceCatalog.typeface(
+                FullUiTheme.APPLE_MAPS_STYLE,
+                com.example.theme.FullUiTypefaceRole.PRIMARY
+            )
+        )
+    }
+
+    @Test
+    fun `non-OG themes use measurably different structural geometry rather than palette-only swaps`() {
+        val waze = com.example.theme.FullUiLayoutCatalog.spec(FullUiTheme.WAZE_STYLE)
+        val google = com.example.theme.FullUiLayoutCatalog.spec(FullUiTheme.GOOGLE_MAPS_STYLE)
+        val apple = com.example.theme.FullUiLayoutCatalog.spec(FullUiTheme.APPLE_MAPS_STYLE)
+        val signature = com.example.theme.FullUiLayoutCatalog.spec(FullUiTheme.SIGNATURE)
+
+        assertTrue(waze.routeWidthScale > 1.0f)
+        assertTrue(google.phoneHorizontalPaddingDp > waze.phoneHorizontalPaddingDp)
+        assertTrue(apple.phoneSectionSpacingDp > google.phoneSectionSpacingDp)
+        assertTrue(signature.phoneWideSecondaryWeight > signature.phoneWidePrimaryWeight)
+        assertNotEquals(waze.autoHudLayout.bottomOrder, google.autoHudLayout.bottomOrder)
+        assertNotEquals(google.autoHudLayout.bottomOrder, apple.autoHudLayout.bottomOrder)
+        assertNotEquals(apple.autoHudLayout.bottomOrder, signature.autoHudLayout.bottomOrder)
+    }
+
 }

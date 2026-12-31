@@ -84,6 +84,7 @@ class RiskCircleBadgeView(context: Context) : View(context) {
     private var currentStyle: RiskVisualStyle = computeVisualStyle(0, true)
     private var bottomBarCompactMode: Boolean = false
     private var isCompactLowDpiMode: Boolean = false
+    private var lastFullUiTypefaceTheme: com.example.state.FullUiTheme? = null
 
     val displayedScore: Int get() = currentScore
     val activeStyle: RiskVisualStyle get() = currentStyle
@@ -137,6 +138,20 @@ class RiskCircleBadgeView(context: Context) : View(context) {
         minimumWidth = dp(48f)
         minimumHeight = dp(48f)
         contentDescription = "Enforcement Risk 0. Tap to mute alerts"
+    }
+
+    fun applyFullUiTypefaces(theme: com.example.state.FullUiTheme) {
+        if (lastFullUiTypefaceTheme == theme) return
+        lastFullUiTypefaceTheme = theme
+        scorePaint.typeface = com.example.theme.FullUiTypefaceCatalog.typeface(
+            theme,
+            com.example.theme.FullUiTypefaceRole.TELEMETRY
+        )
+        captionPaint.typeface = com.example.theme.FullUiTypefaceCatalog.typeface(
+            theme,
+            com.example.theme.FullUiTypefaceRole.LABEL
+        )
+        invalidate()
     }
 
     fun setBottomBarCompactMode(compact: Boolean) {
@@ -430,6 +445,7 @@ class TrafficStatusBoxView(context: Context) : LinearLayout(context) {
     private var lastIsNight: Boolean? = null
     private var bottomBarCompactMode: Boolean = false
     private var isCompactLowDpiMode: Boolean = false
+    private var lastFullUiTypefaceTheme: com.example.state.FullUiTheme? = null
 
     val displayedDelayText: String get() = delayTextView.text.toString()
     val currentLevel: NyTrafficDelayLevel get() = trafficLightIcon.level
@@ -468,6 +484,27 @@ class TrafficStatusBoxView(context: Context) : LinearLayout(context) {
         updateTrafficDelay(delaySeconds = 0, isNight = true)
     }
 
+    fun applyFullUiTypefaces(theme: com.example.state.FullUiTheme) {
+        if (lastFullUiTypefaceTheme == theme) return
+        lastFullUiTypefaceTheme = theme
+        delayTextView.typeface = com.example.theme.FullUiTypefaceCatalog.typeface(
+            theme,
+            com.example.theme.FullUiTypefaceRole.TELEMETRY
+        )
+        cardDrawable.cornerRadius = themedCardCornerRadiusPx().toFloat()
+    }
+
+    private fun themedCardCornerRadiusPx(): Int {
+        val runtimeTheme = com.example.theme.RuntimeThemeResolver.current()
+        val fullUiTokens = if (runtimeTheme.isFullUiThemeActive) {
+            com.example.theme.FullUiThemeCatalog.runtimeTokens(runtimeTheme.fullUiTheme)
+        } else {
+            null
+        }
+        val fallbackDp = if (bottomBarCompactMode) 14f else 13f
+        return dp(fullUiTokens?.controlCornerRadiusDp?.toFloat() ?: fallbackDp)
+    }
+
     /**
      * Configures the Traffic Light indicator as a sleek horizontal 48dp-tall pill aligned
      * seamlessly alongside REPORT and the circular Risk badge on a shared baseline.
@@ -497,7 +534,7 @@ class TrafficStatusBoxView(context: Context) : LinearLayout(context) {
             } else {
                 setPadding(dp(9f), dp(4f), dp(11f), dp(4f))
             }
-            cardDrawable.cornerRadius = dp(14f).toFloat()
+            cardDrawable.cornerRadius = themedCardCornerRadiusPx().toFloat()
             trafficLightIcon.layoutParams = LayoutParams(dp(16f), dp(32f)).apply {
                 marginEnd = dp(if (lowDpi) 5f else 7f)
             }
@@ -518,7 +555,7 @@ class TrafficStatusBoxView(context: Context) : LinearLayout(context) {
             } else {
                 setPadding(dp(9f), dp(6f), dp(9f), dp(6f))
             }
-            cardDrawable.cornerRadius = dp(13f).toFloat()
+            cardDrawable.cornerRadius = themedCardCornerRadiusPx().toFloat()
             trafficLightIcon.layoutParams = LayoutParams(dp(22f), dp(38f))
             AutoHudTextFit.applyScaledSingleLineText(delayTextView, 14f, isCompactLowDpi = lowDpi)
             delayTextView.layoutParams = LayoutParams(
