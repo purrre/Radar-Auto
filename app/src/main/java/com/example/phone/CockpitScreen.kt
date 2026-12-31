@@ -41,6 +41,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -64,6 +65,7 @@ import com.example.state.UnidenConnectionState
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.RadarTheme
 import com.example.voice.VoiceListeningState
+import kotlin.math.roundToInt
 
 /**
  * Primary Cockpit HUD screen.
@@ -719,7 +721,71 @@ private fun CockpitGpsLossBannerSlot(viewModel: RadarHudViewModel) {
 private fun CockpitActiveCameraBannerSlot(viewModel: RadarHudViewModel) {
     val colors = RadarTheme.colors
     val alert by viewModel.activeCameraAlert.collectAsStateWithLifecycle()
-    val camAlert = alert ?: return
+    val alprAlert by viewModel.activeAlprCameraAlert.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val camAlert = alert
+
+    if (camAlert == null) {
+        val alpr = alprAlert ?: return
+        val alprTeal = Color(0xFF14B8A6)
+        val distanceText = if (settings.useMetricUnits) {
+            if (alpr.distanceMeters < 1000.0) {
+                "${alpr.distanceMeters.roundToInt()} m"
+            } else {
+                String.format(java.util.Locale.US, "%.2f km", alpr.distanceMeters / 1000.0)
+            }
+        } else {
+            val feet = alpr.distanceMeters * 3.2808399
+            if (feet < 1000.0) {
+                "${feet.roundToInt()} ft"
+            } else {
+                String.format(java.util.Locale.US, "%.2f mi", feet / 5280.0)
+            }
+        }
+        val sourceLabel = alpr.camera.manufacturer.takeIf { it.isNotBlank() }
+            ?: alpr.camera.operatorName.takeIf { it.isNotBlank() }
+            ?: "License-plate reader"
+        Card(
+            colors = CardDefaults.cardColors(containerColor = alprTeal.copy(alpha = 0.16f)),
+            border = BorderStroke(1.2.dp, alprTeal),
+            shape = RoundedCornerShape(colors.cardCornerRadius),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("cockpit_active_alpr_banner")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.CameraAlt,
+                    contentDescription = null,
+                    tint = alprTeal,
+                    modifier = Modifier.size(22.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "ALPR Camera Nearby • $distanceText",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "$sourceLabel • OSM/DeFlock privacy layer",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        return
+    }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = colors.dangerBg.copy(alpha = 0.24f)),

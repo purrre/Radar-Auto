@@ -1067,6 +1067,10 @@ object DriverModeSilo {
         json.put("showAltitudeInStatusPill", settings.showAltitudeInStatusPill)
         json.put("speedCameraAlertsEnabled", settings.speedCameraAlertsEnabled)
         json.put("redLightCameraAlertsEnabled", settings.redLightCameraAlertsEnabled)
+        json.put("showAlprCamerasEnabled", settings.showAlprCamerasEnabled)
+        json.put("alprCameraAlertsEnabled", settings.alprCameraAlertsEnabled)
+        json.put("alprCameraAlertRadiusMeters", settings.clampedAlprCameraAlertRadiusMeters)
+        json.put("alprCameraBeepEnabled", settings.alprCameraBeepEnabled)
         json.put("cameraDownloadRadiusMi", settings.clampedCameraDownloadRadiusMi)
         json.put("cameraWeeklyWifiAutoRefreshEnabled", settings.cameraWeeklyWifiAutoRefreshEnabled)
         json.put("overpassEndpointUrl", settings.overpassEndpointUrl)
@@ -1273,6 +1277,12 @@ object DriverModeSilo {
                 showAltitudeInStatusPill = json.optBoolean("showAltitudeInStatusPill", fallback.showAltitudeInStatusPill),
                 speedCameraAlertsEnabled = json.optBoolean("speedCameraAlertsEnabled", fallback.speedCameraAlertsEnabled),
                 redLightCameraAlertsEnabled = json.optBoolean("redLightCameraAlertsEnabled", fallback.redLightCameraAlertsEnabled),
+                showAlprCamerasEnabled = json.optBoolean("showAlprCamerasEnabled", fallback.showAlprCamerasEnabled),
+                alprCameraAlertsEnabled = json.optBoolean("alprCameraAlertsEnabled", fallback.alprCameraAlertsEnabled),
+                alprCameraAlertRadiusMeters = RadarHudSettings.normalizeAlprCameraAlertRadiusMeters(
+                    json.optInt("alprCameraAlertRadiusMeters", fallback.clampedAlprCameraAlertRadiusMeters)
+                ),
+                alprCameraBeepEnabled = json.optBoolean("alprCameraBeepEnabled", fallback.alprCameraBeepEnabled),
                 cameraDownloadRadiusMi = RadarHudSettings.normalizeCameraDownloadRadiusMi(
                     json.optInt("cameraDownloadRadiusMi", fallback.clampedCameraDownloadRadiusMi)
                 ),

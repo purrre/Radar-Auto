@@ -44,6 +44,7 @@ internal class RadarNavStateObserver(
         val showBreadcrumbs7Day: Boolean,
         val speedCameraAlertsEnabled: Boolean,
         val redLightCameraAlertsEnabled: Boolean,
+        val showAlprCamerasEnabled: Boolean,
         val showRoadControlsEnabled: Boolean = false
     )
 
@@ -232,6 +233,7 @@ internal class RadarNavStateObserver(
                     showBreadcrumbs7Day = updated.showBreadcrumbs7Day,
                     speedCameraAlertsEnabled = updated.speedCameraAlertsEnabled,
                     redLightCameraAlertsEnabled = updated.redLightCameraAlertsEnabled,
+                    showAlprCamerasEnabled = updated.showAlprCamerasEnabled,
                     showRoadControlsEnabled = updated.showRoadControlsEnabled
                 )
                 if (overlayKey != lastOverlaySettingsKey) {
@@ -460,6 +462,9 @@ internal class RadarNavStateObserver(
         }
         RadarAppState.trafficCamerasLiveData.observe(screen) { cams ->
             screen.trafficCameras = cams
+            screen.surfaceController.renderTrafficCameras()
+        }
+        RadarAppState.alprCamerasLiveData.observe(screen) {
             screen.surfaceController.renderTrafficCameras()
         }
         RadarAppState.gpsLossMuteStateLiveData.observe(screen) { lossState ->

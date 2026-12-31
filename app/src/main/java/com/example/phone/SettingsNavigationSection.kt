@@ -46,6 +46,8 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Traffic
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.filled.Wifi
@@ -2318,7 +2320,113 @@ internal fun SettingsCamerasAndWzSabreContent(
             testTag = "toggle_red_light_camera_alerts"
         )
 
-        // 3. Direct OSM Camera Download (10 / 15 / 25 mi radius, 7-day Wi-Fi refresh, Sync Now / Clear)
+        // 3. DeFlock / OSM ALPR privacy-awareness layer (independent from enforcement cameras)
+        HorizontalDivider(thickness = 1.dp, color = colors.divider)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("section_settings_alpr_cameras"),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            ToggleSettingRow(
+                icon = Icons.Default.Visibility,
+                title = "ALPR Cameras on Map",
+                subtitle = "Show OpenStreetMap/DeFlock license-plate readers as compact teal markers.",
+                checked = settings.showAlprCamerasEnabled,
+                onCheckedChange = { enabled ->
+                    guardPassengerEdit { viewModel.setShowAlprCamerasEnabled(enabled) }
+                },
+                testTag = "toggle_show_alpr_cameras"
+            )
+            ToggleSettingRow(
+                icon = Icons.Default.ReportProblem,
+                title = "ALPR Proximity Alerts",
+                subtitle = "Entry-edge alert when crossing into the configured ALPR radius; no continuous beeping.",
+                checked = settings.alprCameraAlertsEnabled,
+                onCheckedChange = { enabled ->
+                    guardPassengerEdit { viewModel.setAlprCameraAlertsEnabled(enabled) }
+                },
+                testTag = "toggle_alpr_camera_alerts"
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "ALPR Alert Radius",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.textSecondary
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_alpr_alert_radius_row"),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    RadarHudSettings.ALLOWED_ALPR_CAMERA_ALERT_RADII_METERS.forEach { radiusMeters ->
+                        val selected = settings.clampedAlprCameraAlertRadiusMeters == radiusMeters
+                        val label = if (settings.useMetricUnits) {
+                            "$radiusMeters m"
+                        } else {
+                            when (radiusMeters) {
+                                400 -> "0.25 mi"
+                                800 -> "0.5 mi"
+                                else -> "0.75 mi"
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) colors.accent else colors.cardElevated,
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (selected) colors.accent else colors.outline
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .selectable(
+                                    selected = selected,
+                                    role = Role.RadioButton,
+                                    onClick = {
+                                        guardPassengerEdit {
+                                            viewModel.setAlprCameraAlertRadiusMeters(radiusMeters)
+                                        }
+                                    }
+                                )
+                                .testTag("settings_alpr_alert_radius_chip_$radiusMeters")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 6.dp, vertical = 10.dp)
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) contrastSafeOnAccent(colors.accent) else colors.textPrimary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            ToggleSettingRow(
+                icon = Icons.Default.VolumeUp,
+                title = "ALPR Entry Beep",
+                subtitle = "Optional short radar-style tone on radius entry; never uses voice or audio-focus ducking.",
+                checked = settings.alprCameraBeepEnabled,
+                onCheckedChange = { enabled ->
+                    guardPassengerEdit { viewModel.setAlprCameraBeepEnabled(enabled) }
+                },
+                testTag = "toggle_alpr_camera_beep"
+            )
+        }
+
+        // 4. Direct OSM Camera Download (10 / 15 / 25 mi radius, 7-day Wi-Fi refresh, Sync Now / Clear)
         HorizontalDivider(thickness = 1.dp, color = colors.divider)
         Column(
             modifier = Modifier

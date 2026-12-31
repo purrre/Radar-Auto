@@ -102,6 +102,10 @@ class SettingsStore(private val context: Context) {
         val SHOW_ALTITUDE_IN_STATUS_PILL = booleanPreferencesKey("show_altitude_in_status_pill")
         val SPEED_CAMERA_ALERTS_ENABLED = booleanPreferencesKey("speed_camera_alerts_enabled")
         val RED_LIGHT_CAMERA_ALERTS_ENABLED = booleanPreferencesKey("red_light_camera_alerts_enabled")
+        val SHOW_ALPR_CAMERAS_ENABLED = booleanPreferencesKey("show_alpr_cameras_enabled")
+        val ALPR_CAMERA_ALERTS_ENABLED = booleanPreferencesKey("alpr_camera_alerts_enabled")
+        val ALPR_CAMERA_ALERT_RADIUS_METERS = intPreferencesKey("alpr_camera_alert_radius_meters")
+        val ALPR_CAMERA_BEEP_ENABLED = booleanPreferencesKey("alpr_camera_beep_enabled")
         val MUTE_ALL_ALERTS_UNDER_SPEED_LIMIT = booleanPreferencesKey("mute_all_alerts_under_speed_limit")
         val MACH_E_HEADLIGHT_MODE = stringPreferencesKey("mach_e_headlight_mode")
         val HEADLIGHT_SOLAR_OFFSET_MIN = intPreferencesKey("headlight_solar_offset_min")
@@ -400,6 +404,13 @@ class SettingsStore(private val context: Context) {
             showAltitudeInStatusPill = prefs[Keys.SHOW_ALTITUDE_IN_STATUS_PILL] ?: false,
             speedCameraAlertsEnabled = prefs[Keys.SPEED_CAMERA_ALERTS_ENABLED] ?: true,
             redLightCameraAlertsEnabled = prefs[Keys.RED_LIGHT_CAMERA_ALERTS_ENABLED] ?: true,
+            showAlprCamerasEnabled = prefs[Keys.SHOW_ALPR_CAMERAS_ENABLED] ?: true,
+            alprCameraAlertsEnabled = prefs[Keys.ALPR_CAMERA_ALERTS_ENABLED] ?: true,
+            alprCameraAlertRadiusMeters = RadarHudSettings.normalizeAlprCameraAlertRadiusMeters(
+                prefs[Keys.ALPR_CAMERA_ALERT_RADIUS_METERS]
+                    ?: RadarHudSettings.DEFAULT_ALPR_CAMERA_ALERT_RADIUS_METERS
+            ),
+            alprCameraBeepEnabled = prefs[Keys.ALPR_CAMERA_BEEP_ENABLED] ?: false,
             cameraDownloadRadiusMi = RadarHudSettings.normalizeCameraDownloadRadiusMi(
                 prefs[Keys.CAMERA_DOWNLOAD_RADIUS_MI] ?: RadarHudSettings.DEFAULT_CAMERA_DOWNLOAD_RADIUS_MI
             ),
@@ -1416,6 +1427,10 @@ class SettingsStore(private val context: Context) {
         prefs[Keys.SHOW_ALTITUDE_IN_STATUS_PILL] = settings.showAltitudeInStatusPill
         prefs[Keys.SPEED_CAMERA_ALERTS_ENABLED] = settings.speedCameraAlertsEnabled
         prefs[Keys.RED_LIGHT_CAMERA_ALERTS_ENABLED] = settings.redLightCameraAlertsEnabled
+        prefs[Keys.SHOW_ALPR_CAMERAS_ENABLED] = settings.showAlprCamerasEnabled
+        prefs[Keys.ALPR_CAMERA_ALERTS_ENABLED] = settings.alprCameraAlertsEnabled
+        prefs[Keys.ALPR_CAMERA_ALERT_RADIUS_METERS] = settings.clampedAlprCameraAlertRadiusMeters
+        prefs[Keys.ALPR_CAMERA_BEEP_ENABLED] = settings.alprCameraBeepEnabled
         prefs[Keys.CAMERA_DOWNLOAD_RADIUS_MI] = settings.clampedCameraDownloadRadiusMi
         prefs[Keys.CAMERA_WEEKLY_WIFI_AUTO_REFRESH_ENABLED] = settings.cameraWeeklyWifiAutoRefreshEnabled
         val trimmedOverpassUrl = settings.overpassEndpointUrl.trim()
