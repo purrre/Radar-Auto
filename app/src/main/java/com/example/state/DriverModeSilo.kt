@@ -1042,6 +1042,7 @@ object DriverModeSilo {
         json.put("avoidHighways", settings.avoidHighways)
         json.put("alertTonesEnabled", settings.alertTonesEnabled)
         json.put("geigerTicksEnabled", settings.geigerTicksEnabled)
+        json.put("duckMusicOnAlertTones", settings.duckMusicOnAlertTones)
         json.put("bsmFilterEnabled", settings.bsmFilterEnabled)
         json.put("bsmSuppressionThreshold", settings.bsmSuppressionThreshold)
         json.put(
@@ -1249,6 +1250,7 @@ object DriverModeSilo {
                 avoidHighways = json.optBoolean("avoidHighways", fallback.avoidHighways),
                 alertTonesEnabled = json.optBoolean("alertTonesEnabled", fallback.alertTonesEnabled),
                 geigerTicksEnabled = json.optBoolean("geigerTicksEnabled", fallback.geigerTicksEnabled),
+                duckMusicOnAlertTones = json.optBoolean("duckMusicOnAlertTones", fallback.duckMusicOnAlertTones),
                 bsmFilterEnabled = json.optBoolean("bsmFilterEnabled", fallback.bsmFilterEnabled),
                 bsmSuppressionThreshold = json.optInt("bsmSuppressionThreshold", fallback.bsmSuppressionThreshold).coerceIn(1, 8),
                 enabledBsmManufacturers = bsmSet,
