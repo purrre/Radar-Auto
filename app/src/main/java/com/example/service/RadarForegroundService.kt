@@ -4098,6 +4098,11 @@ class RadarForegroundService : Service() {
                 ) {
                     evaluateAndPublishStandaloneLockoutCue()
                 }
+                if (settings.preferredR8Address != prev.preferredR8Address ||
+                    settings.lastPairedBleUuid != prev.lastPairedBleUuid
+                ) {
+                    bleManager.refreshAutoConnectTargetFromSettings()
+                }
                 if (settings.wazeAlertFilters != prev.wazeAlertFilters) {
                     val loc = RadarAppState.currentLocation.value
                     if (loc != null) {
@@ -4373,16 +4378,7 @@ class RadarForegroundService : Service() {
                     onActiveVehicleSessionStarted(source = "ANDROID_AUTO")
                     applyCarHardwareSpeedSample(RadarAppState.carHardwareSpeedSample.value)
                     vehicleProfileMonitor.refreshNow()
-                    val connState = RadarAppState.unidenConnectionState.value
-                    if (connState !is UnidenConnectionState.Connected &&
-                        connState !is UnidenConnectionState.Connecting &&
-                        connState !is UnidenConnectionState.Scanning
-                    ) {
-                        bleManager.startSessionDiscoveryScan(
-                            preferredAddress = RadarAppState.settings.value.preferredR8Address,
-                            resetSessionConnectedFlag = !bleManager.wasDetectorConnectedThisSession()
-                        )
-                    }
+                    startDetectorAutoConnectDiscoveryIfIdle(trigger = "android_auto_connect")
                 } else if (!active && previouslyActive) {
                     onActiveVehicleSessionEnded(
                         reason = "ANDROID_AUTO_DISCONNECT",
@@ -4405,6 +4401,7 @@ class RadarForegroundService : Service() {
             RadarAppState.connectedVehicleIdentity.collect { identity ->
                 if (identity != null && prevIdentity == null) {
                     onActiveVehicleSessionStarted(source = "TRUSTED_VEHICLE_BT")
+                    startDetectorAutoConnectDiscoveryIfIdle(trigger = "trusted_vehicle_bt_connect")
                 } else if (identity == null && prevIdentity != null) {
                     onActiveVehicleSessionEnded(
                         reason = "TRUSTED_VEHICLE_BT_DISCONNECT",
@@ -5009,18 +5006,28 @@ class RadarForegroundService : Service() {
         vehicleProfileMonitor.refreshNow()
 
         // Ephemeral 6-second passive BLE detector discovery at session startup
-        val connState = RadarAppState.unidenConnectionState.value
-        if (connState !is UnidenConnectionState.Connected &&
-            connState !is UnidenConnectionState.Connecting &&
-            connState !is UnidenConnectionState.Scanning
-        ) {
-            bleManager.startSessionDiscoveryScan(
-                preferredAddress = RadarAppState.settings.value.preferredR8Address,
-                resetSessionConnectedFlag = !bleManager.wasDetectorConnectedThisSession()
-            )
-        }
+        startDetectorAutoConnectDiscoveryIfIdle(trigger = "service_start")
 
         return START_NOT_STICKY
+    }
+
+    private fun startDetectorAutoConnectDiscoveryIfIdle(trigger: String) {
+        val connState = RadarAppState.unidenConnectionState.value
+        if (connState is UnidenConnectionState.Connected ||
+            connState is UnidenConnectionState.Connecting ||
+            connState is UnidenConnectionState.Scanning
+        ) {
+            return
+        }
+        RadarAppState.appendLog(
+            "R8 BLE",
+            "Detector auto-connect discovery trigger=$trigger"
+        )
+        bleManager.startSessionDiscoveryScan(
+            preferredAddress = RadarAppState.settings.value.preferredR8Address,
+            resetSessionConnectedFlag = !bleManager.wasDetectorConnectedThisSession(),
+            clearManualDisconnect = false
+        )
     }
 
     private fun promoteToForeground(): Boolean {
