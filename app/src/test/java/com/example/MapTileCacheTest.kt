@@ -7,7 +7,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.core.app.ApplicationProvider
 import com.example.phone.MapTileCacheCardContent
 import com.example.service.DualTtlTileCacheWriter
@@ -32,6 +33,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
 import java.io.InputStream
+import java.util.concurrent.atomic.AtomicBoolean
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -122,7 +124,14 @@ class MapTileCacheTest {
 
         val satSource = testSource("TomTomSatelliteMain")
         val trafficSource = testSource("TomTomOrbisTrafficFlowDark")
-        val sampleBytes = ByteArray(16_384) { 42 }
+        val sampleBytes = ByteArray(16_384) { 42 }.apply {
+            // PNG magic is sufficient for transport-level validation; the fake filesystem
+            // delegate intentionally does not exercise Android bitmap decoding.
+            this[0] = 0x89.toByte()
+            this[1] = 0x50
+            this[2] = 0x4E
+            this[3] = 0x47
+        }
 
         // Save static satellite tile with a short 1-hour server expiration -> writer overrides to 21 full days
         assertTrue(
@@ -133,6 +142,17 @@ class MapTileCacheTest {
             nowMs + MapTileCachePolicy.STATIC_TILE_TTL_MS,
             writer.getExpirationTimestamp(satSource, 1001L)
         )
+
+        // Corrupt/non-image payloads are rejected before they can poison the durable disk cache.
+        assertFalse(
+            writer.saveFile(
+                satSource,
+                3003L,
+                ByteArrayInputStream(ByteArray(256) { 0x5A }),
+                null
+            )
+        )
+        assertFalse(fakeDelegate.exists(satSource, 3003L))
 
         // Save live traffic tile -> writer enforces 3-minute TTL
         assertTrue(
@@ -202,8 +222,8 @@ class MapTileCacheTest {
 
     @Test
     fun `MapTileCacheCardContent renders usage, API calls saved, hit rate, and invokes refresh and confirmed clear`() {
-        var refreshed = false
-        var cleared = false
+        val refreshed = AtomicBoolean(false)
+        val cleared = AtomicBoolean(false)
         val stats = MapTileCacheStats(
             usedBytes = 84_200_000L,
             maxBytes = 500L * 1024L * 1024L,
@@ -217,8 +237,8 @@ class MapTileCacheTest {
             RadarHudTheme(appThemeMode = AppThemeMode.NIGHT) {
                 MapTileCacheCardContent(
                     stats = stats,
-                    onRefresh = { refreshed = true },
-                    onClearCache = { cleared = true }
+                    onRefresh = { refreshed.set(true) },
+                    onClearCache = { cleared.set(true) }
                 )
             }
         }
@@ -228,11 +248,15 @@ class MapTileCacheTest {
         composeRule.onNodeWithText("1,840").assertIsDisplayed()
         composeRule.onNodeWithText("77% cache hit rate").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("map_cache_refresh_button").performClick()
-        assertTrue(refreshed)
+        composeRule.onNodeWithTag("map_cache_refresh_button")
+            .performSemanticsAction(SemanticsActions.OnClick)
+        assertTrue(refreshed.get())
 
-        composeRule.onNodeWithTag("map_cache_clear_button").performClick()
-        composeRule.onNodeWithTag("confirm_clear_map_cache_button").assertIsDisplayed().performClick()
-        assertTrue(cleared)
+        composeRule.onNodeWithTag("map_cache_clear_button")
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithTag("confirm_clear_map_cache_button")
+            .assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        assertTrue(cleared.get())
     }
 }
