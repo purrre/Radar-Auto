@@ -46,11 +46,14 @@ class AaPhoneLocationSyncTest {
         RadarAppState.onCarConnected(CarConnectionOwner.ANDROID_AUTO_SESSION)
         RadarAppState.onCarConnected(CarConnectionOwner.CAR_CONNECTION_MONITOR)
         assertTrue(RadarAppState.carSessionActive.value)
+        RadarAppState.confirmPassengerOverride()
+        assertTrue(RadarAppState.passengerOverrideConfirmed.value)
 
         // A transient NOT_CONNECTED emission from the service monitor must not tear down active
         // phone/Auto lifecycle state while the real Android Auto Session is still alive.
         RadarAppState.onCarDisconnected(CarConnectionOwner.CAR_CONNECTION_MONITOR)
         assertTrue(RadarAppState.carSessionActive.value)
+        assertTrue(RadarAppState.passengerOverrideConfirmed.value)
         assertEquals(
             setOf(CarConnectionOwner.ANDROID_AUTO_SESSION),
             RadarAppState.carConnectionOwnersForTest()
@@ -59,8 +62,17 @@ class AaPhoneLocationSyncTest {
         // Duplicate disconnects are idempotent; only the final owner release may mark inactive.
         RadarAppState.onCarDisconnected(CarConnectionOwner.CAR_CONNECTION_MONITOR)
         assertTrue(RadarAppState.carSessionActive.value)
+        assertTrue(RadarAppState.passengerOverrideConfirmed.value)
         RadarAppState.onCarDisconnected(CarConnectionOwner.ANDROID_AUTO_SESSION)
         assertFalse(RadarAppState.carSessionActive.value)
+        assertFalse(RadarAppState.passengerOverrideConfirmed.value)
+
+        // Once inactive, extra disconnect callbacks remain lifecycle no-ops but preserve the
+        // legacy explicit passenger-unlock boundary instead of stranding the override.
+        RadarAppState.confirmPassengerOverride()
+        RadarAppState.onCarDisconnected(CarConnectionOwner.CAR_CONNECTION_MONITOR)
+        assertFalse(RadarAppState.carSessionActive.value)
+        assertFalse(RadarAppState.passengerOverrideConfirmed.value)
     }
 
     @Test

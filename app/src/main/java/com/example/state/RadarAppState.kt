@@ -5894,6 +5894,14 @@ object RadarAppState {
     fun onCarDisconnected(owner: CarConnectionOwner = CarConnectionOwner.ANDROID_AUTO_SESSION) {
         val transition = carConnectionOwnership.disconnect(owner)
         if (!transition.becameInactive) {
+            // Disconnect callbacks are idempotent once every owner is already inactive. Preserve
+            // that no-op behavior for session/teardown state, but still clear a user-confirmed
+            // passenger override: the old boolean lifecycle treated this callback as an explicit
+            // unlock boundary, and retaining the override after projection has fully ended can
+            // otherwise strand touchscreen access into the next standalone session.
+            if (!transition.wasActive && !transition.isActive) {
+                resetPassengerMotionLockState()
+            }
             return
         }
         _carSessionActive.value = false
