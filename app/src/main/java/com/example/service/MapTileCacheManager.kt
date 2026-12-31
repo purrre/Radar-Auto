@@ -2,6 +2,7 @@ package com.example.service
 
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import com.example.state.DEFAULT_MAP_TILE_CACHE_MAX_MB
 import com.example.state.RadarAppState
@@ -21,7 +22,9 @@ import kotlinx.coroutines.withContext
 import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.ExpirableBitmapDrawable
 import org.osmdroid.tileprovider.MapTileProviderBasic
+import org.osmdroid.tileprovider.modules.DatabaseFileArchive
 import org.osmdroid.tileprovider.modules.IFilesystemCache
+import org.osmdroid.tileprovider.modules.INetworkAvailablityCheck
 import org.osmdroid.tileprovider.modules.MapTileDownloader
 import org.osmdroid.tileprovider.modules.MapTileFilesystemProvider
 import org.osmdroid.tileprovider.modules.MapTileModuleProviderBase
@@ -31,10 +34,8 @@ import org.osmdroid.tileprovider.tilesource.ITileSource
 import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
 import java.io.ByteArrayInputStream
 import java.io.File
-import java.io.FilterInputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
-import java.net.URL
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -187,7 +188,8 @@ internal class DualTtlTileCacheWriter(
     private val onCacheHit: (String?) -> Unit = {},
     private val onNetworkSave: (String?, Long) -> Unit = { _, _ -> },
     private val allowDetachDelegate: Boolean = false,
-    private val allowStaleStaticFallback: Boolean = false
+    private val allowStaleStaticFallback: Boolean = false,
+    private val memoryCache: TileMemoryLruCache? = null
 ) : IFilesystemCache {
 
     override fun saveFile(
@@ -199,22 +201,64 @@ internal class DualTtlTileCacheWriter(
         if (pTileSourceInfo == null || pStream == null) return false
         val sourceName = pTileSourceInfo.name()
         val payload = runCatching { pStream.readBytes() }.getOrNull() ?: return false
-        // Never overwrite or poison cached tiles with empty or HTTP error (HTML/JSON/XML) bodies
-        if (payload.isEmpty() || looksLikeHttpErrorPayload(payload)) {
+        // Never overwrite or poison cached tiles with empty, corrupt, undersized/blank, oversized,
+        // or HTTP error (HTML/JSON/XML) bodies.
+        if (!TilePayloadValidator.validate(payload).accepted) {
             return false
         }
         // Explicitly override any short HTTP Cache-Control / max-age / no-cache expiration time
-        val enforcedExpiry = MapTileCachePolicy.computeExpirationMs(sourceName, clockMs())
-        val saved = delegate.saveFile(
+        val nowMs = clockMs()
+        val enforcedExpiry = MapTileCachePolicy.computeExpirationMs(sourceName, nowMs)
+        val delegateReportedSave = delegate.saveFile(
             pTileSourceInfo,
             pMapTileIndex,
             java.io.ByteArrayInputStream(payload),
             enforcedExpiry
         )
-        if (saved) {
+        // osmdroid 6.x SqlTileWriter unfortunately returns false even after successful replaceOrThrow.
+        // Verify the payload actually landed before recording network/accounting telemetry.
+        val verifiedInSqlite = if (delegateReportedSave) {
+            true
+        } else {
+            readRawSqlPayload(pTileSourceInfo, pMapTileIndex)?.contentEquals(payload) == true ||
+                (delegate !is SqlTileWriter && delegate.exists(pTileSourceInfo, pMapTileIndex))
+        }
+        if (verifiedInSqlite) {
+            memoryCache?.put(
+                TileCacheKeys.memoryKey(sourceName, pMapTileIndex),
+                CachedTilePayload(payload, enforcedExpiry)
+            )
             onNetworkSave(sourceName, payload.size.toLong())
         }
-        return saved
+        return verifiedInSqlite
+    }
+
+    private fun readRawSqlPayload(pTileSource: ITileSource, pMapTileIndex: Long): ByteArray? {
+        val sqlWriter = delegate as? SqlTileWriter ?: return null
+        return runCatching {
+            val sqlIndex = SqlTileWriter.getIndex(pMapTileIndex)
+            val cursor = sqlWriter.getTileCursor(
+                SqlTileWriter.getPrimaryKeyParameters(sqlIndex, pTileSource),
+                arrayOf("tile")
+            )
+            cursor.use {
+                if (it.moveToFirst()) it.getBlob(0) else null
+            }
+        }.getOrNull()
+    }
+
+    private fun decodeValidatedTile(
+        tileSource: ITileSource,
+        payload: ByteArray
+    ): Drawable? {
+        if (!TilePayloadValidator.validate(payload).accepted) return null
+        val drawable = runCatching {
+            tileSource.getDrawable(ByteArrayInputStream(payload))
+        }.getOrNull() ?: return null
+        if (drawable is BitmapDrawable && TileImageBlanknessInspector.isClearlyBlankBitmap(drawable.bitmap)) {
+            return null
+        }
+        return drawable
     }
 
     private fun looksLikeHttpErrorPayload(bytes: ByteArray): Boolean {
@@ -310,7 +354,40 @@ internal class DualTtlTileCacheWriter(
             }
         }
 
-        val drawable = delegate.loadTile(pTileSource, pMapTileIndex)
+        val cacheKey = TileCacheKeys.memoryKey(sourceName, pMapTileIndex)
+        memoryCache?.get(cacheKey, now)?.let { cachedPayload ->
+            val memoryDrawable = decodeValidatedTile(pTileSource, cachedPayload.bytes)
+            if (memoryDrawable != null) {
+                if (memoryDrawable is ExpirableBitmapDrawable) {
+                    ExpirableBitmapDrawable.setState(memoryDrawable, ExpirableBitmapDrawable.UP_TO_DATE)
+                }
+                onCacheHit(sourceName)
+                return memoryDrawable
+            }
+            memoryCache.remove(cacheKey)
+        }
+
+        val rawSqlPayload = readRawSqlPayload(pTileSource, pMapTileIndex)
+        val drawable = if (delegate is SqlTileWriter) {
+            if (rawSqlPayload == null) {
+                null
+            } else {
+                val decoded = decodeValidatedTile(pTileSource, rawSqlPayload)
+                if (decoded == null) {
+                    // Corrupt/blank legacy cache entries are eviction candidates, not permanent poison.
+                    runCatching { delegate.remove(pTileSource, pMapTileIndex) }
+                    memoryCache?.remove(cacheKey)
+                    null
+                } else {
+                    val memoryExpiry = exp?.takeIf { it > 0L }
+                        ?: (now + MapTileCachePolicy.ttlMillisForSource(sourceName))
+                    memoryCache?.put(cacheKey, CachedTilePayload(rawSqlPayload, memoryExpiry))
+                    decoded
+                }
+            }
+        } else {
+            delegate.loadTile(pTileSource, pMapTileIndex)
+        }
         if (drawable != null && (isFresh || (isStaticSource && allowStaleStaticFallback && !canRefreshFromNetwork))) {
             // Ensure osmdroid never treats a fresh 21-day static tile (or offline cached tile) as EXPIRED and re-fetches it
             if (drawable is ExpirableBitmapDrawable) {
@@ -375,11 +452,15 @@ internal class DualTtlDiskCacheModuleProvider(
  */
 internal class TomTomFallbackTileDownloader(
     initialTileSource: ITileSource,
-    private val cacheWriter: DualTtlTileCacheWriter
-) : MapTileModuleProviderBase(4, 40) {
+    private val cacheWriter: DualTtlTileCacheWriter,
+    private val fetchCoordinator: ResilientTileFetchCoordinator = ResilientTileFetchCoordinator.shared,
+    private val visibilityOracle: (Long) -> Boolean = { true }
+) : MapTileModuleProviderBase(2, 40) {
 
     @Volatile
     private var currentTileSource: ITileSource? = initialTileSource
+
+    private val sourceGeneration = AtomicLong(0L)
 
     override fun getUsesDataConnection(): Boolean = true
 
@@ -395,10 +476,24 @@ internal class TomTomFallbackTileDownloader(
 
     override fun setTileSource(pTileSource: ITileSource?) {
         currentTileSource = pTileSource
+        sourceGeneration.incrementAndGet()
+    }
+
+    override fun detach() {
+        sourceGeneration.incrementAndGet()
+        super.detach()
+    }
+
+    private fun isTileStillWanted(mapTileIndex: Long, generationAtStart: Long): Boolean {
+        if (generationAtStart != sourceGeneration.get()) return false
+        return runCatching { visibilityOracle(mapTileIndex) }.getOrDefault(true)
     }
 
     private inner class FallbackTileLoader : TileLoader() {
         override fun loadTile(pMapTileIndex: Long): Drawable? {
+            val generationAtStart = sourceGeneration.get()
+            val isWanted = { isTileStillWanted(pMapTileIndex, generationAtStart) }
+            if (!isWanted()) return null
             val source = currentTileSource as? OnlineTileSourceBase ?: return null
             val sourceName = source.name()
             val isTomTomSource = MapTileCachePolicy.isTomTomSource(sourceName)
@@ -410,35 +505,67 @@ internal class TomTomFallbackTileDownloader(
             }
 
             if (isTomTomSource && MapsConfig.isInUnauthorizedCooldown(endpointFamily)) {
-                return loadFromKeylessFallback(fallbackSource, pMapTileIndex)
+                return loadFromKeylessFallback(fallbackSource, pMapTileIndex, generationAtStart)
             }
 
             val primaryUrl = runCatching { source.getTileURLString(pMapTileIndex) }.getOrNull().orEmpty()
             if (primaryUrl.isBlank()) {
-                return loadFromKeylessFallback(fallbackSource, pMapTileIndex)
+                return loadFromKeylessFallback(fallbackSource, pMapTileIndex, generationAtStart)
             }
 
-            val primaryResult = fetchBytes(primaryUrl)
+            val primaryResult = fetchTileBytes(source, primaryUrl, pMapTileIndex, isWanted)
             return when {
-                primaryResult.httpCode == HttpURLConnection.HTTP_UNAUTHORIZED ||
-                    primaryResult.httpCode == HttpURLConnection.HTTP_FORBIDDEN -> {
+                (primaryResult as? TileFetchOutcome.Failure)?.httpCode == HttpURLConnection.HTTP_UNAUTHORIZED ||
+                    (primaryResult as? TileFetchOutcome.Failure)?.httpCode == HttpURLConnection.HTTP_FORBIDDEN -> {
                     if (isTomTomSource) {
                         MapsConfig.recordUnauthorizedResponse(endpointFamily)
                     }
-                    loadFromKeylessFallback(fallbackSource, pMapTileIndex)
+                    loadFromKeylessFallback(fallbackSource, pMapTileIndex, generationAtStart)
                 }
-                primaryResult.bytes != null && primaryResult.bytes.isNotEmpty() -> {
+                primaryResult is TileFetchOutcome.Success && isWanted() -> {
                     decodeAndCache(source, pMapTileIndex, primaryResult.bytes)
                 }
                 else -> null
             }
         }
 
+        private fun fetchTileBytes(
+            source: OnlineTileSourceBase,
+            url: String,
+            pMapTileIndex: Long,
+            isWanted: () -> Boolean
+        ): TileFetchOutcome {
+            if (!isWanted()) return TileFetchOutcome.Cancelled
+            var acquired = false
+            return try {
+                source.acquire()
+                acquired = true
+                fetchCoordinator.fetchBlocking(
+                    TileNetworkRequest(
+                        url = url,
+                        cacheKey = TileCacheKeys.memoryKey(source.name(), pMapTileIndex),
+                        cacheTtlMs = MapTileCachePolicy.ttlMillisForSource(source.name())
+                    ),
+                    isWanted = isWanted
+                )
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                TileFetchOutcome.Cancelled
+            } finally {
+                if (acquired) {
+                    runCatching { source.release() }
+                }
+            }
+        }
+
         private fun loadFromKeylessFallback(
             fallbackSource: OnlineTileSourceBase?,
-            pMapTileIndex: Long
+            pMapTileIndex: Long,
+            generationAtStart: Long
         ): Drawable? {
             if (fallbackSource == null) return null
+            val isWanted = { isTileStillWanted(pMapTileIndex, generationAtStart) }
+            if (!isWanted()) return null
             // Check disk cache under the dedicated fallback source name first (TomTom cache stays pristine)
             runCatching { cacheWriter.loadTile(fallbackSource, pMapTileIndex) }
                 .getOrNull()
@@ -447,11 +574,11 @@ internal class TomTomFallbackTileDownloader(
             val fallbackUrl = runCatching { fallbackSource.getTileURLString(pMapTileIndex) }
                 .getOrNull()
                 .orEmpty()
-            if (fallbackUrl.isBlank()) return null
+            if (fallbackUrl.isBlank() || !isWanted()) return null
 
-            val fallbackResult = fetchBytes(fallbackUrl)
-            val bytes = fallbackResult.bytes ?: return null
-            if (bytes.isEmpty()) return null
+            val fallbackResult = fetchTileBytes(fallbackSource, fallbackUrl, pMapTileIndex, isWanted)
+            val bytes = (fallbackResult as? TileFetchOutcome.Success)?.bytes ?: return null
+            if (!isWanted()) return null
             return decodeAndCache(fallbackSource, pMapTileIndex, bytes)
         }
 
@@ -460,42 +587,48 @@ internal class TomTomFallbackTileDownloader(
             pMapTileIndex: Long,
             bytes: ByteArray
         ): Drawable? {
+            val cacheKey = TileCacheKeys.memoryKey(source.name(), pMapTileIndex)
+            if (!TilePayloadValidator.validate(bytes).accepted) {
+                fetchCoordinator.memoryCache.remove(cacheKey)
+                return null
+            }
             val drawable = runCatching {
                 source.getDrawable(ByteArrayInputStream(bytes))
-            }.getOrNull() ?: return null
+            }.getOrNull()
+            if (drawable == null) {
+                fetchCoordinator.memoryCache.remove(cacheKey)
+                return null
+            }
+            if (drawable is BitmapDrawable && TileImageBlanknessInspector.isClearlyBlankBitmap(drawable.bitmap)) {
+                // Fully transparent/tiny provider error placeholders must never become durable successes.
+                fetchCoordinator.memoryCache.remove(cacheKey)
+                return null
+            }
             runCatching {
                 cacheWriter.saveFile(source, pMapTileIndex, ByteArrayInputStream(bytes), null)
             }
             return drawable
         }
     }
+}
 
-    private data class TileFetchResult(
-        val httpCode: Int,
-        val bytes: ByteArray? = null
-    )
+/**
+ * Constructor-time placeholder for osmdroid's built-in downloader. [MapTileProviderBasic] always
+ * adds its created downloader to the memory pre-cache list before subclasses can replace the chain.
+ * Returning this no-network implementation prevents speculative neighboring-tile HTTP prefetching;
+ * real on-demand network loads are performed only by [TomTomFallbackTileDownloader].
+ */
+private class NoPrefetchMapTileDownloader(
+    tileSource: ITileSource,
+    filesystemCache: IFilesystemCache?,
+    networkAvailablityCheck: INetworkAvailablityCheck?
+) : MapTileDownloader(tileSource, filesystemCache, networkAvailablityCheck, 1, 1) {
+    private val noNetworkLoader = NoNetworkTileLoader()
 
-    private fun fetchBytes(urlStr: String): TileFetchResult {
-        var conn: HttpURLConnection? = null
-        return try {
-            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 6_000
-                readTimeout = 8_000
-                instanceFollowRedirects = true
-                setRequestProperty("User-Agent", MapsConfig.USER_AGENT)
-            }
-            val code = conn.responseCode
-            if (code == HttpURLConnection.HTTP_OK) {
-                val payload = conn.inputStream.use { it.readBytes() }
-                TileFetchResult(httpCode = code, bytes = payload)
-            } else {
-                TileFetchResult(httpCode = code, bytes = null)
-            }
-        } catch (_: Exception) {
-            TileFetchResult(httpCode = -1, bytes = null)
-        } finally {
-            runCatching { conn?.disconnect() }
-        }
+    override fun getTileLoader(): TileLoader = noNetworkLoader
+
+    private inner class NoNetworkTileLoader : TileLoader() {
+        override fun loadTile(pMapTileIndex: Long): Drawable? = null
     }
 }
 
@@ -510,9 +643,35 @@ internal class DualTtlMapTileProvider(
     tileSource: ITileSource,
     cacheWriter: DualTtlTileCacheWriter
 ) : MapTileProviderBasic(context, tileSource, cacheWriter) {
+
+    protected override fun createDownloaderProvider(
+        aNetworkAvailablityCheck: INetworkAvailablityCheck?,
+        pTileSource: ITileSource
+    ): MapTileDownloader {
+        return NoPrefetchMapTileDownloader(
+            tileSource = pTileSource,
+            filesystemCache = tileWriter,
+            networkAvailablityCheck = aNetworkAvailablityCheck
+        )
+    }
+
+    private fun isTileProbablyVisible(mapTileIndex: Long): Boolean {
+        return runCatching {
+            val visibleArea = getTileCache().mapTileArea
+            // Before the first frame osmdroid has not populated the visible area yet; do not
+            // cancellation-starve initial tiles. Once populated, fast pans/zooms immediately make
+            // off-screen/zoomed-out generations ineligible for continued network work.
+            visibleArea.size() == 0 || visibleArea.contains(mapTileIndex)
+        }.getOrDefault(true)
+    }
+
     init {
         val diskModule = DualTtlDiskCacheModuleProvider(tileSource, cacheWriter)
-        val fallbackDownloader = TomTomFallbackTileDownloader(tileSource, cacheWriter)
+        val fallbackDownloader = TomTomFallbackTileDownloader(
+            initialTileSource = tileSource,
+            cacheWriter = cacheWriter,
+            visibilityOracle = { tileIndex -> isTileProbablyVisible(tileIndex) }
+        )
         var insertIndex = 0
         val iterator = mTileProviderList.listIterator()
         var currentIndex = 0
@@ -544,6 +703,29 @@ internal class DualTtlMapTileProvider(
         mTileProviderList.add(safeInsertIdx, diskModule)
         if (!replacedDownloader) {
             mTileProviderList.add(fallbackDownloader)
+        }
+
+        // MapTileProviderBasic registers its constructor-created cache/downloader modules in the
+        // speculative pre-cache before subclasses can replace the visible provider chain, and
+        // osmdroid exposes no removal API. Remove those stale references so preventive work can
+        // neither bypass TTL/validation through the old SQL provider nor trigger network prefetch.
+        // The custom disk module remains cache-only prewarming; the resilient downloader is
+        // deliberately not registered for speculative network work.
+        runCatching {
+            val preCacheProvidersField = org.osmdroid.tileprovider.MapTilePreCache::class.java
+                .getDeclaredField("mProviders")
+            preCacheProvidersField.isAccessible = true
+            @Suppress("UNCHECKED_CAST")
+            val preCacheProviders = preCacheProvidersField.get(getTileCache().preCache)
+                as MutableList<MapTileModuleProviderBase>
+            preCacheProviders.removeAll { provider ->
+                provider is MapTileSqlCacheProvider ||
+                    provider is MapTileFilesystemProvider ||
+                    provider is MapTileDownloader
+            }
+            if (!preCacheProviders.contains(diskModule)) {
+                preCacheProviders.add(diskModule)
+            }
         }
     }
 }
@@ -696,26 +878,83 @@ object MapTileCacheManager {
     private fun evictOldestSqliteTiles(dbFile: File, trimTargetBytes: Long) {
         var db: SQLiteDatabase? = null
         try {
-            db = SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READWRITE)
-            var deletedAny = false
-            val avgBytes = avgTileBytes.get().coerceIn(4_096L, 250_000L)
-            var estimatedBytes = dbFile.length()
-            var iterations = 0
-            while (estimatedBytes > trimTargetBytes && iterations < 512) {
-                iterations++
-                val rowsRemoved = runCatching {
-                    db.compileStatement(
-                        "DELETE FROM tiles WHERE rowid IN (" +
-                            "SELECT rowid FROM tiles ORDER BY COALESCE(expires, 0) ASC, rowid ASC LIMIT 256" +
-                            ")"
-                    ).use { stmt -> stmt.executeUpdateDelete() }
-                }.getOrDefault(0)
-                if (rowsRemoved <= 0) break
-                deletedAny = true
-                estimatedBytes = (estimatedBytes - rowsRemoved.toLong() * avgBytes).coerceAtLeast(0L)
-            }
-            if (deletedAny) {
-                runCatching { db.execSQL("VACUUM") }
+            val database = SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READWRITE)
+            db = database
+
+            // Account for exact SQLite payload sizes instead of guessing from an average tile size.
+            // `cache.db` also has page/index overhead, so derive a conservative overhead estimate
+            // from the current file size and delete payloads until their projected post-VACUUM size
+            // fits the trim target. Repeat a small number of passes because page overhead shrinks as
+            // rows are removed and vacuumed.
+            repeat(4) {
+                var payloadBytes = 0L
+                runCatching {
+                    database.rawQuery(
+                        "SELECT COALESCE(SUM(LENGTH(tile)), 0) FROM tiles",
+                        null
+                    ).use { cursor ->
+                        if (cursor.moveToFirst()) payloadBytes = cursor.getLong(0).coerceAtLeast(0L)
+                    }
+                }
+
+                val fileBytes = dbFile.length().coerceAtLeast(0L)
+                val structuralBytes = (fileBytes - payloadBytes).coerceAtLeast(64L * 1024L)
+                val targetPayloadBytes = (trimTargetBytes - structuralBytes).coerceAtLeast(0L)
+                var bytesToDelete = (payloadBytes - targetPayloadBytes).coerceAtLeast(0L)
+                var deletedAny = false
+
+                if (bytesToDelete > 0L) {
+                    database.beginTransaction()
+                    try {
+                        while (bytesToDelete > 0L) {
+                            val batch = mutableListOf<Triple<String, String, Long>>()
+                            runCatching {
+                                database.rawQuery(
+                                    "SELECT `key`, provider, LENGTH(tile) FROM tiles " +
+                                        "ORDER BY COALESCE(expires, 0) ASC, rowid ASC LIMIT 256",
+                                    null
+                                ).use { cursor ->
+                                    while (cursor.moveToNext()) {
+                                        batch.add(
+                                            Triple(
+                                                cursor.getString(0),
+                                                cursor.getString(1),
+                                                cursor.getLong(2).coerceAtLeast(0L)
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                            if (batch.isEmpty()) break
+
+                            var batchRemovedBytes = 0L
+                            for ((rowKey, rowProvider, rowBytes) in batch) {
+                                if (bytesToDelete <= 0L) break
+                                val removed = database.delete(
+                                    DatabaseFileArchive.TABLE,
+                                    "`key`=? AND provider=?",
+                                    arrayOf(rowKey, rowProvider)
+                                )
+                                if (removed > 0) {
+                                    deletedAny = true
+                                    batchRemovedBytes += rowBytes
+                                    bytesToDelete = (bytesToDelete - rowBytes).coerceAtLeast(0L)
+                                }
+                            }
+                            if (batchRemovedBytes == 0L) break
+                        }
+                        database.setTransactionSuccessful()
+                    } finally {
+                        runCatching { database.endTransaction() }
+                    }
+                }
+
+                if (deletedAny || fileBytes > trimTargetBytes) {
+                    runCatching { database.execSQL("VACUUM") }
+                }
+                if (!deletedAny || dbFile.length() <= trimTargetBytes) {
+                    return
+                }
             }
         } catch (_: Exception) {
             // Non-fatal: osmdroid will continue managing cache.db on subsequent writes
@@ -873,6 +1112,7 @@ object MapTileCacheManager {
             val purged = runCatching {
                 val writer = getOrCreateSqlWriter()
                 val ok = writer.purgeCache()
+                ResilientTileFetchCoordinator.shared.memoryCache.clear()
                 // Also remove any stray tile files inside the durable tiles folder
                 val tileDir = File(resolveDurableOsmBaseDir(appContext), "tiles")
                 tileDir.listFiles()?.forEach { file ->
@@ -951,7 +1191,8 @@ object MapTileCacheManager {
                 onCacheHit = { recordCacheHit() },
                 onNetworkSave = { _, bytes -> recordNetworkFetch(bytes) },
                 allowDetachDelegate = false,
-                allowStaleStaticFallback = true
+                allowStaleStaticFallback = true,
+                memoryCache = ResilientTileFetchCoordinator.shared.memoryCache
             ).also { sharedDualWriter = it }
         }
     }
