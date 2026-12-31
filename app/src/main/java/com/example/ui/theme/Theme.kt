@@ -18,9 +18,13 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.state.AppThemeMode
+import com.example.state.FullUiTheme
 import com.example.state.RadarAppState
+import com.example.theme.FullUiThemeCatalog
+import com.example.theme.FullUiThemeTokens
 import com.example.theme.ResolvedRuntimeTheme
 import com.example.theme.RuntimeThemeResolver
+import com.example.theme.ThemeFontFamily
 
 /**
  * Semantic adaptive color palette for Night (dark), Day (light), and Bandit / Channel 19
@@ -358,6 +362,63 @@ private fun buildCustomDayFallbackColorScheme(runtime: ResolvedRuntimeTheme): an
     )
 }
 
+private fun buildFullUiPalette(tokens: FullUiThemeTokens): RadarColorPalette {
+    val base = if (tokens.isDark) NightRadarColors else DayRadarColors
+    return base.copy(
+        isDark = tokens.isDark,
+        isBanditMode = false,
+        cardBorderWidth = tokens.cardBorderWidthDp.dp,
+        cardCornerRadius = tokens.cardCornerRadiusDp.dp,
+        canvas = Color(tokens.canvasArgb),
+        chromeSurface = Color(tokens.chromeSurfaceArgb),
+        card = Color(tokens.cardArgb),
+        cardElevated = Color(tokens.cardElevatedArgb),
+        outline = Color(tokens.outlineArgb),
+        divider = Color(tokens.dividerArgb),
+        textPrimary = Color(tokens.textPrimaryArgb),
+        textSecondary = Color(tokens.textSecondaryArgb),
+        textMuted = Color(tokens.textMutedArgb),
+        headerText = Color(tokens.headerTextArgb),
+        accent = Color(tokens.accentArgb),
+        accentContainer = Color(tokens.accentContainerArgb),
+        onAccentContainer = Color(tokens.onAccentContainerArgb)
+    )
+}
+
+private fun buildFullUiColorScheme(tokens: FullUiThemeTokens): androidx.compose.material3.ColorScheme {
+    val base = if (tokens.isDark) DarkCockpitColorScheme else LightDaylightColorScheme
+    val accent = Color(tokens.accentArgb)
+    return base.copy(
+        primary = accent,
+        onPrimary = if (accent.luminance() > 0.52f) Color(0xFF101418) else BadgeTextWhite,
+        primaryContainer = Color(tokens.accentContainerArgb),
+        onPrimaryContainer = Color(tokens.onAccentContainerArgb),
+        background = Color(tokens.canvasArgb),
+        onBackground = Color(tokens.textPrimaryArgb),
+        surface = Color(tokens.chromeSurfaceArgb),
+        onSurface = Color(tokens.textPrimaryArgb),
+        surfaceVariant = Color(tokens.cardElevatedArgb),
+        onSurfaceVariant = Color(tokens.textSecondaryArgb),
+        surfaceContainerLowest = Color(tokens.canvasArgb),
+        surfaceContainerLow = Color(tokens.chromeSurfaceArgb),
+        surfaceContainer = Color(tokens.cardArgb),
+        surfaceContainerHigh = Color(tokens.cardElevatedArgb),
+        surfaceContainerHighest = Color(tokens.outlineArgb),
+        outline = Color(tokens.outlineArgb),
+        outlineVariant = Color(tokens.dividerArgb)
+    )
+}
+
+private fun buildFullUiShapes(tokens: FullUiThemeTokens): Shapes {
+    val card = tokens.cardCornerRadiusDp.coerceIn(8, 24)
+    val control = tokens.controlCornerRadiusDp.coerceIn(12, 28)
+    return Shapes(
+        small = RoundedCornerShape((card - 4).coerceAtLeast(6).dp),
+        medium = RoundedCornerShape(card.dp),
+        large = RoundedCornerShape(control.dp)
+    )
+}
+
 @Composable
 fun resolveDarkTheme(appThemeMode: AppThemeMode, banditModeEnabled: Boolean = false): Boolean {
     if (banditModeEnabled) return true
@@ -373,52 +434,70 @@ fun resolveDarkTheme(appThemeMode: AppThemeMode, banditModeEnabled: Boolean = fa
 fun RadarHudTheme(
     appThemeMode: AppThemeMode = AppThemeMode.SYSTEM,
     banditModeEnabled: Boolean = RadarAppState.banditModeEnabled.collectAsState().value,
+    fullUiTheme: FullUiTheme = RadarAppState.settings.collectAsState().value.fullUiTheme,
     content: @Composable () -> Unit
 ) {
     val driverMode = RadarAppState.driverMode.collectAsState().value
     val cockpitThemeState = RadarAppState.cockpitThemeState.collectAsState().value
-    val runtimeTheme = remember(driverMode, banditModeEnabled, cockpitThemeState) {
+    val runtimeTheme = remember(driverMode, banditModeEnabled, cockpitThemeState, fullUiTheme) {
         RuntimeThemeResolver.resolve(
             driverMode = driverMode,
             banditModeEnabled = banditModeEnabled,
-            themeState = cockpitThemeState
+            themeState = cockpitThemeState,
+            fullUiTheme = fullUiTheme
         )
     }
 
     val isDark = resolveDarkTheme(appThemeMode, runtimeTheme.isBanditOverride)
-    val radarColors = remember(runtimeTheme, isDark) {
+    val fullUiTokens = remember(fullUiTheme, isDark) {
+        FullUiThemeCatalog.tokens(fullUiTheme, isDark)
+    }
+    val radarColors = remember(runtimeTheme, isDark, fullUiTokens) {
         when {
             runtimeTheme.isBanditOverride -> BanditRadarColors
+            runtimeTheme.isFullUiThemeActive -> buildFullUiPalette(fullUiTokens)
             runtimeTheme.isCustomOrNonDefaultActive && isDark -> buildCustomDarkPalette(runtimeTheme)
             runtimeTheme.isCustomOrNonDefaultActive -> buildCustomDayFallbackPalette(runtimeTheme)
             isDark -> NightRadarColors
             else -> DayRadarColors
         }
     }
-    val colorScheme = remember(runtimeTheme, isDark) {
+    val colorScheme = remember(runtimeTheme, isDark, fullUiTokens) {
         when {
             runtimeTheme.isBanditOverride -> BanditCockpitColorScheme
+            runtimeTheme.isFullUiThemeActive -> buildFullUiColorScheme(fullUiTokens)
             runtimeTheme.isCustomOrNonDefaultActive && isDark -> buildCustomDarkColorScheme(runtimeTheme)
             runtimeTheme.isCustomOrNonDefaultActive -> buildCustomDayFallbackColorScheme(runtimeTheme)
             isDark -> DarkCockpitColorScheme
             else -> LightDaylightColorScheme
         }
     }
-    val typography = remember(runtimeTheme) {
-        if (!runtimeTheme.isBanditOverride && runtimeTheme.isCustomOrNonDefaultActive) {
-            buildCockpitTypography(
-                headerFont = runtimeTheme.spec.ui.headerFont,
-                telemetryFont = runtimeTheme.spec.ui.telemetryFont
-            )
-        } else {
-            RadarHudTypography
+    val typography = remember(runtimeTheme, fullUiTheme) {
+        when {
+            !runtimeTheme.isBanditOverride && runtimeTheme.isFullUiThemeActive -> when (fullUiTheme) {
+                FullUiTheme.WAZE_STYLE,
+                FullUiTheme.GOOGLE_MAPS_STYLE,
+                FullUiTheme.APPLE_MAPS_STYLE -> buildCockpitTypography(
+                    headerFont = ThemeFontFamily.INTER,
+                    telemetryFont = ThemeFontFamily.INTER
+                )
+                FullUiTheme.SIGNATURE,
+                FullUiTheme.OG -> RadarHudTypography
+            }
+            !runtimeTheme.isBanditOverride && runtimeTheme.isCustomOrNonDefaultActive -> {
+                buildCockpitTypography(
+                    headerFont = runtimeTheme.spec.ui.headerFont,
+                    telemetryFont = runtimeTheme.spec.ui.telemetryFont
+                )
+            }
+            else -> RadarHudTypography
         }
     }
-    val shapes = remember(runtimeTheme) {
-        if (!runtimeTheme.isBanditOverride && runtimeTheme.isCustomOrNonDefaultActive) {
-            buildThemeShapes(runtimeTheme.cornerRadiusDp)
-        } else {
-            CockpitShapes
+    val shapes = remember(runtimeTheme, fullUiTokens) {
+        when {
+            !runtimeTheme.isBanditOverride && runtimeTheme.isFullUiThemeActive -> buildFullUiShapes(fullUiTokens)
+            !runtimeTheme.isBanditOverride && runtimeTheme.isCustomOrNonDefaultActive -> buildThemeShapes(runtimeTheme.cornerRadiusDp)
+            else -> CockpitShapes
         }
     }
 

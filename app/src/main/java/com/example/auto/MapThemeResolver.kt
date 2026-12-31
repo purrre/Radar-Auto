@@ -9,8 +9,10 @@ import com.example.service.MapTileCachePolicy
 import com.example.service.MapsConfig
 import com.example.service.TomTomEndpointFamily
 import com.example.state.AppThemeMode
+import com.example.state.FullUiTheme
 import com.example.state.MapStyleMode
 import com.example.state.MapViewTheme
+import com.example.theme.FullUiThemeCatalog
 import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
 import org.osmdroid.util.MapTileIndex
 import java.time.LocalTime
@@ -183,8 +185,25 @@ object MapThemeResolver {
      */
     fun colorFilterForTileStack(
         stack: TileStackSpec,
-        isDark: Boolean
+        isDark: Boolean,
+        fullUiTheme: FullUiTheme = FullUiTheme.OG
     ): ColorFilter? {
+        val sourceName = stack.baseTileSource.name().lowercase()
+        val isSatelliteImagery = stack.useUprightVectorLabels ||
+            sourceName.contains("satellite") ||
+            sourceName.contains("world_imagery")
+
+        if (!isSatelliteImagery && fullUiTheme != FullUiTheme.OG) {
+            val themedMatrixValues = if (stack.invertBaseColors) {
+                FullUiThemeCatalog.invertedLightTileMatrixValues(fullUiTheme)
+            } else {
+                FullUiThemeCatalog.tokens(fullUiTheme, isDark).tileMatrixCopy()
+            }
+            if (themedMatrixValues != null) {
+                return ColorMatrixColorFilter(ColorMatrix(themedMatrixValues))
+            }
+        }
+
         if (!stack.invertBaseColors || !isDark) return null
         val matrix = ColorMatrix(
             floatArrayOf(
@@ -197,11 +216,23 @@ object MapThemeResolver {
         return ColorMatrixColorFilter(matrix)
     }
 
-    fun loadingBackgroundArgb(isDark: Boolean): Int {
+    fun loadingBackgroundArgb(
+        isDark: Boolean,
+        fullUiTheme: FullUiTheme = FullUiTheme.OG
+    ): Int {
+        if (fullUiTheme != FullUiTheme.OG) {
+            return FullUiThemeCatalog.tokens(fullUiTheme, isDark).mapLoadingBackgroundArgb
+        }
         return if (isDark) Color.rgb(8, 12, 20) else Color.rgb(226, 232, 240)
     }
 
-    fun loadingGridLineArgb(isDark: Boolean): Int {
+    fun loadingGridLineArgb(
+        isDark: Boolean,
+        fullUiTheme: FullUiTheme = FullUiTheme.OG
+    ): Int {
+        if (fullUiTheme != FullUiTheme.OG) {
+            return FullUiThemeCatalog.tokens(fullUiTheme, isDark).mapLoadingGridArgb
+        }
         return if (isDark) Color.rgb(20, 32, 52) else Color.rgb(203, 213, 225)
     }
 

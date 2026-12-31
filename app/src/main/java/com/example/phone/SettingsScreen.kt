@@ -210,7 +210,7 @@ fun SettingsScreen(
     }
 
     val renderGeneralAccordion: @Composable () -> Unit = {
-        val generalSummary = "${if (settings.useMetricUnits) "Metric" else "Imperial"} • ${settings.appThemeMode.shortLabel} Theme • Setup Wizard"
+        val generalSummary = "${if (settings.useMetricUnits) "Metric" else "Imperial"} • ${settings.appThemeMode.shortLabel}/${settings.fullUiTheme.shortLabel} Theme • Setup Wizard"
         SettingsAccordionCard(
             title = "General & Setup",
             summary = generalSummary,

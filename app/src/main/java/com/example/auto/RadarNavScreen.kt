@@ -48,6 +48,7 @@ import com.example.state.DriverMode
 import com.example.state.EnforcementRiskState
 import com.example.state.FasterRouteOffer
 import com.example.state.FreeDriveLocationInfo
+import com.example.state.FullUiTheme
 import com.example.state.GpsLossMuteState
 import com.example.state.HeatMapCluster
 import com.example.state.LatLngPoint
@@ -565,9 +566,11 @@ class RadarNavScreen(carContext: CarContext) : Screen(carContext), SurfaceCallba
     internal var voiceState: VoiceListeningState = RadarAppState.voiceState.value
     internal var lastAppliedDarkTheme: Boolean? = null
     internal var lastAppliedViewTheme: MapViewTheme? = null
+    internal var lastAppliedFullUiTheme: FullUiTheme? = null
     internal var lastAppliedBaseTileSourceName: String? = null
     internal var lastHudOverlayIsNight: Boolean? = null
     internal var lastHudOverlayBanditMode: Boolean? = null
+    internal var lastHudOverlayFullUiTheme: FullUiTheme? = null
 
     internal val headingSession = HeadingSmoother.Session()
     internal val smoothedHeadingDeg: Float? get() = headingSession.currentHeadingDeg

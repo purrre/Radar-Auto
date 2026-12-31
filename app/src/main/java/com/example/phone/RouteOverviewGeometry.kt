@@ -498,7 +498,14 @@ object RouteOverviewMarkerDrawables {
     ): Bitmap {
         val d = density.coerceAtLeast(1f)
         val scale = textScaleMultiplier.coerceIn(1.0f, 1.4f)
-        val cacheKey = "v4|${pill.text}|${pill.isSelected}|${pill.isFaster}|${pill.isSameEta}|${(d * 10f).roundToInt()}|${(scale * 100f).roundToInt()}"
+        val runtimeTheme = com.example.theme.RuntimeThemeResolver.current()
+        val fullUiTokens = if (runtimeTheme.isFullUiThemeActive && !runtimeTheme.isBanditOverride) {
+            com.example.theme.FullUiThemeCatalog.tokens(runtimeTheme.fullUiTheme, isDarkMap)
+        } else {
+            null
+        }
+        val fullThemeKey = if (fullUiTokens != null) runtimeTheme.fullUiTheme.ordinal + 1 else 0
+        val cacheKey = "v5|${pill.text}|${pill.isSelected}|${pill.isFaster}|${pill.isSameEta}|$isDarkMap|$fullThemeKey|${(d * 10f).roundToInt()}|${(scale * 100f).roundToInt()}"
         synchronized(pillBitmapCache) {
             pillBitmapCache[cacheKey]?.takeIf { !it.isRecycled }?.let { return it }
         }
@@ -506,7 +513,7 @@ object RouteOverviewMarkerDrawables {
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = DELTA_PILL_TEXT_SIZE_SP * scale * d
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            color = DELTA_PILL_TEXT_ARGB
+            color = fullUiTokens?.textPrimaryArgb ?: DELTA_PILL_TEXT_ARGB
             isSubpixelText = true
         }
         val textWidth = textPaint.measureText(pill.text)
@@ -542,7 +549,12 @@ object RouteOverviewMarkerDrawables {
 
         // High-contrast capsule fill: Ocean Cyan for selected route, deep opaque slate for alternatives
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (pill.isSelected) SELECTED_PILL_BG_ARGB else DELTA_PILL_BG_ARGB
+            color = when {
+                fullUiTokens != null && pill.isSelected -> fullUiTokens.routePrimaryArgb
+                fullUiTokens != null -> fullUiTokens.hudSurfaceArgb
+                pill.isSelected -> SELECTED_PILL_BG_ARGB
+                else -> DELTA_PILL_BG_ARGB
+            }
             style = Paint.Style.FILL
         }
         canvas.drawRoundRect(pillRect, cornerRadius, cornerRadius, bgPaint)
@@ -550,6 +562,7 @@ object RouteOverviewMarkerDrawables {
         // Crisp 2.6dp semantic accent border
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = when {
+                fullUiTokens != null && pill.isSelected -> fullUiTokens.accentArgb
                 pill.isSelected -> Color.rgb(0, 229, 255)
                 pill.isFaster -> Color.rgb(0, 230, 118)
                 pill.isSameEta -> Color.rgb(203, 213, 225)
@@ -560,6 +573,11 @@ object RouteOverviewMarkerDrawables {
         }
         canvas.drawRoundRect(pillRect, cornerRadius, cornerRadius, borderPaint)
 
+        if (fullUiTokens != null && pill.isSelected) {
+            val bg = fullUiTokens.routePrimaryArgb
+            val luminance = (0.299f * Color.red(bg) + 0.587f * Color.green(bg) + 0.114f * Color.blue(bg)) / 255f
+            textPaint.color = if (luminance > 0.58f) Color.rgb(15, 23, 42) else Color.WHITE
+        }
         val textX = pillRect.centerX() - textWidth * 0.5f
         val textBaselineY = pillRect.centerY() - (fm.ascent + fm.descent) * 0.5f
         canvas.drawText(pill.text, textX, textBaselineY, textPaint)

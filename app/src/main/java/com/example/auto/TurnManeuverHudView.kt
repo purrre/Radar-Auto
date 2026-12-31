@@ -747,6 +747,7 @@ class TurnManeuverHudView(context: Context) : LinearLayout(context) {
 
     internal var lastIsNight: Boolean? = null
     internal var lastIsBanditMode: Boolean? = null
+    internal var lastRuntimeThemeSignature: String? = null
     internal var lastIsImminent: Boolean = false
     internal var lastRecalculating: Boolean = false
     internal var lastDirection: ManeuverDirection = ManeuverDirection.STRAIGHT
@@ -2309,7 +2310,13 @@ class TurnManeuverHudView(context: Context) : LinearLayout(context) {
 
     fun refreshTheme(isNight: Boolean) {
         val isBandit = com.example.state.RadarAppState.banditModeEnabled.value
-        if (lastIsNight == isNight && lastIsBanditMode == isBandit) return
+        val runtimeSignature = com.example.theme.RuntimeThemeResolver.current().signature
+        if (lastIsNight == isNight &&
+            lastIsBanditMode == isBandit &&
+            lastRuntimeThemeSignature == runtimeSignature
+        ) {
+            return
+        }
         applyStyling(isNight = isNight, imminent = lastIsImminent, recalculating = lastRecalculating, forceRefresh = true)
     }
 
@@ -2334,6 +2341,7 @@ class TurnManeuverHudView(context: Context) : LinearLayout(context) {
         private var lanes: List<LaneGuidanceOption> = emptyList()
         private var isNight: Boolean = true
         private var imminent: Boolean = false
+        private var fullUiTheme: com.example.state.FullUiTheme = com.example.state.FullUiTheme.OG
 
         val laneCount: Int get() = lanes.size
 
@@ -2353,11 +2361,23 @@ class TurnManeuverHudView(context: Context) : LinearLayout(context) {
 
         fun updateLanes(lanes: List<LaneGuidanceOption>, isNight: Boolean, imminent: Boolean) {
             val capped = lanes.take(6)
-            if (this.lanes == capped && this.isNight == isNight && this.imminent == imminent) return
+            val nextFullUiTheme = if (RadarAppState.banditModeEnabled.value) {
+                com.example.state.FullUiTheme.OG
+            } else {
+                RadarAppState.settings.value.fullUiTheme
+            }
+            if (this.lanes == capped &&
+                this.isNight == isNight &&
+                this.imminent == imminent &&
+                this.fullUiTheme == nextFullUiTheme
+            ) {
+                return
+            }
             val countChanged = this.lanes.size != capped.size
             this.lanes = capped
             this.isNight = isNight
             this.imminent = imminent
+            this.fullUiTheme = nextFullUiTheme
             if (countChanged) requestLayout()
             invalidate()
         }
@@ -2399,19 +2419,38 @@ class TurnManeuverHudView(context: Context) : LinearLayout(context) {
             private set
         private var imminent: Boolean = false
         private var isNight: Boolean = true
+        private var fullUiTheme: com.example.state.FullUiTheme = com.example.state.FullUiTheme.OG
 
         val currentFillColorArgb: Int
-            get() = if (imminent) CLOSE_APPROACH_AMBER_ARGB else NORMAL_TURN_CYAN_ARGB
+            get() = if (imminent) {
+                CLOSE_APPROACH_AMBER_ARGB
+            } else if (fullUiTheme != com.example.state.FullUiTheme.OG) {
+                com.example.theme.FullUiThemeCatalog.tokens(fullUiTheme, isNight).accentArgb
+            } else {
+                NORMAL_TURN_CYAN_ARGB
+            }
 
         private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
         fun updateProgress(progress: Float, imminent: Boolean, isNight: Boolean) {
             val clamped = progress.coerceIn(0.0f, 1.0f)
-            if (this.progress == clamped && this.imminent == imminent && this.isNight == isNight) return
+            val nextFullUiTheme = if (RadarAppState.banditModeEnabled.value) {
+                com.example.state.FullUiTheme.OG
+            } else {
+                RadarAppState.settings.value.fullUiTheme
+            }
+            if (this.progress == clamped &&
+                this.imminent == imminent &&
+                this.isNight == isNight &&
+                this.fullUiTheme == nextFullUiTheme
+            ) {
+                return
+            }
             this.progress = clamped
             this.imminent = imminent
             this.isNight = isNight
+            this.fullUiTheme = nextFullUiTheme
             invalidate()
         }
 

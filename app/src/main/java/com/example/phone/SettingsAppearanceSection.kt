@@ -1,8 +1,13 @@
 package com.example.phone
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -38,6 +43,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -48,10 +58,12 @@ import com.example.R
 import com.example.state.AppThemeMode
 import com.example.state.DriverModeSilo
 import com.example.state.DriverModeUiPolicy
+import com.example.state.FullUiTheme
 import com.example.state.PhoneAlertCardSize
 import com.example.state.RadarAppState
 import com.example.state.RadarHudSettings
 import com.example.state.TopHudFontScale
+import com.example.theme.FullUiThemeCatalog
 import com.example.ui.theme.RadarTheme
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -197,7 +209,121 @@ internal fun SettingsGeneralAndSetupContent(
 
         HorizontalDivider(thickness = 1.dp, color = colors.divider)
 
-        // 2. Global Phone Alert Card Size (Standard / Large / XL)
+        // 2. Full UI Theme (complete phone + Android Auto visual systems)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_full_ui_theme_section"),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Route,
+                        contentDescription = null,
+                        tint = colors.accent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Full UI Theme",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = colors.textPrimary
+                        )
+                        Text(
+                            text = "Restyles phone, map guidance, cockpit cards, and Android Auto as one coherent system.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary
+                        )
+                    }
+                }
+                SolidStatusBadge(
+                    text = settings.fullUiTheme.shortLabel,
+                    containerColor = colors.accentContainer,
+                    contentColor = colors.onAccentContainer,
+                    modifier = Modifier.testTag("full_ui_theme_status_pill")
+                )
+            }
+
+            Text(
+                text = "Garage/community cockpit recolor packs remain available in OG RadarHUD only.",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textMuted
+            )
+
+            Column(
+                modifier = Modifier.testTag("full_ui_theme_selector"),
+                verticalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                FullUiTheme.entries.forEach { theme ->
+                    val selected = settings.fullUiTheme == theme
+                    val shape = RoundedCornerShape(14.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 62.dp)
+                            .background(
+                                color = if (selected) colors.accentContainer.copy(alpha = 0.32f) else colors.cardElevated,
+                                shape = shape
+                            )
+                            .border(
+                                width = if (selected) colors.cardBorderWidth else 1.dp,
+                                color = if (selected) colors.accent else colors.outline,
+                                shape = shape
+                            )
+                            .clickable {
+                                if (!selected) {
+                                    viewModel.saveSettings(settings.copy(fullUiTheme = theme))
+                                }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                            .testTag("full_ui_theme_${theme.name.lowercase()}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        FullUiThemePreview(theme = theme)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = theme.label,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = theme.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (selected) {
+                            SolidStatusBadge(
+                                text = "Active",
+                                containerColor = colors.accent,
+                                contentColor = contrastSafeOnAccent(colors.accent)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        HorizontalDivider(thickness = 1.dp, color = colors.divider)
+
+        // 3. Global Phone Alert Card Size (Standard / Large / XL)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -550,6 +676,61 @@ internal fun SettingsGeneralAndSetupContent(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun FullUiThemePreview(theme: FullUiTheme) {
+    val isDark = RadarTheme.colors.isDark
+    val tokens = remember(theme, isDark) {
+        FullUiThemeCatalog.tokens(theme, isDark)
+    }
+    Canvas(
+        modifier = Modifier
+            .width(64.dp)
+            .height(44.dp)
+    ) {
+        val corner = CornerRadius(10.dp.toPx(), 10.dp.toPx())
+        drawRoundRect(
+            color = Color(tokens.canvasArgb),
+            size = Size(size.width, size.height),
+            cornerRadius = corner
+        )
+        // Floating card/chrome block.
+        drawRoundRect(
+            color = Color(tokens.cardArgb),
+            topLeft = Offset(size.width * 0.07f, size.height * 0.11f),
+            size = Size(size.width * 0.38f, size.height * 0.34f),
+            cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+        )
+        drawRoundRect(
+            color = Color(tokens.accentContainerArgb),
+            topLeft = Offset(size.width * 0.11f, size.height * 0.19f),
+            size = Size(size.width * 0.20f, size.height * 0.07f),
+            cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+        )
+        // Bold navigation ribbon with its casing, the most recognizable map cue.
+        val routeStart = Offset(size.width * 0.08f, size.height * 0.82f)
+        val routeEnd = Offset(size.width * 0.92f, size.height * 0.53f)
+        drawLine(
+            color = Color(tokens.routeCasingArgb),
+            start = routeStart,
+            end = routeEnd,
+            strokeWidth = size.height * 0.19f,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = Color(tokens.routePrimaryArgb),
+            start = routeStart,
+            end = routeEnd,
+            strokeWidth = size.height * 0.11f,
+            cap = StrokeCap.Round
+        )
+        drawCircle(
+            color = Color(tokens.accentArgb),
+            radius = size.height * 0.085f,
+            center = Offset(size.width * 0.83f, size.height * 0.25f)
+        )
     }
 }
 

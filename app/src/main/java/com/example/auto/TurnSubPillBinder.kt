@@ -1800,21 +1800,41 @@ class SecondaryTurnPreviewHudView(context: Context) : LinearLayout(context) {
         val effectiveNight = isNight || isBandit
         val banditGold = Color.rgb(212, 175, 55)          // #D4AF37
         val banditGlossBlack = Color.argb(242, 9, 9, 11) // #09090B
-        val strokeDp = if (isBandit) 2.5f else BORDER_STROKE_DP
+        val fullUiTokens = if (!isBandit) {
+            val fullTheme = com.example.state.RadarAppState.settings.value.fullUiTheme
+            if (fullTheme != com.example.state.FullUiTheme.OG) {
+                com.example.theme.FullUiThemeCatalog.tokens(fullTheme, isNight)
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+        val strokeDp = if (isBandit) {
+            2.5f
+        } else {
+            fullUiTokens?.cardBorderWidthDp ?: BORDER_STROKE_DP
+        }
 
         appliedBackgroundColorArgb = when {
             isBandit -> banditGlossBlack
+            fullUiTokens != null -> fullUiTokens.hudSurfaceArgb
             effectiveNight -> BACKGROUND_COLOR_ARGB
             else -> LIGHT_BACKGROUND_COLOR_ARGB
         }
         appliedBorderColorArgb = when {
             isBandit -> banditGold
+            fullUiTokens != null && mode == SecondaryTurnPillMode.NEXT -> fullUiTokens.accentArgb
+            fullUiTokens != null -> com.example.theme.FullUiThemeCatalog.withAlpha(fullUiTokens.textMutedArgb, 175)
             effectiveNight -> mode.borderColorArgb
             mode == SecondaryTurnPillMode.NEXT -> LIGHT_NEXT_BORDER_COLOR_ARGB
             else -> LIGHT_THEN_BORDER_COLOR_ARGB
         }
         appliedBorderStrokeWidthPx = dp(strokeDp).coerceAtLeast(1)
 
+        pillBackgroundDrawable.cornerRadius = dp(
+            (fullUiTokens?.controlCornerRadiusDp ?: 12).toFloat()
+        ).toFloat()
         pillBackgroundDrawable.setColor(appliedBackgroundColorArgb)
         pillBackgroundDrawable.setStroke(appliedBorderStrokeWidthPx, appliedBorderColorArgb)
 
@@ -1822,6 +1842,21 @@ class SecondaryTurnPreviewHudView(context: Context) : LinearLayout(context) {
             modeBadgeDrawable.setColor(Color.rgb(43, 34, 10))
             modeBadgeDrawable.setStroke(dp(1f).coerceAtLeast(1), banditGold)
             badgeView.setTextColor(banditGold)
+        } else if (fullUiTokens != null) {
+            modeBadgeDrawable.setColor(
+                if (mode == SecondaryTurnPillMode.NEXT) fullUiTokens.accentContainerArgb else fullUiTokens.hudInnerSurfaceArgb
+            )
+            modeBadgeDrawable.setStroke(
+                dp(1f).coerceAtLeast(1),
+                if (mode == SecondaryTurnPillMode.NEXT) {
+                    com.example.theme.FullUiThemeCatalog.withAlpha(fullUiTokens.accentArgb, 165)
+                } else {
+                    com.example.theme.FullUiThemeCatalog.withAlpha(fullUiTokens.outlineArgb, 145)
+                }
+            )
+            badgeView.setTextColor(
+                if (mode == SecondaryTurnPillMode.NEXT) fullUiTokens.onAccentContainerArgb else fullUiTokens.textSecondaryArgb
+            )
         } else if (effectiveNight) {
             modeBadgeDrawable.setColor(mode.badgeBackgroundArgb)
             modeBadgeDrawable.setStroke(0, Color.TRANSPARENT)
@@ -1838,33 +1873,42 @@ class SecondaryTurnPreviewHudView(context: Context) : LinearLayout(context) {
         }
 
         exitBadgeDrawable.setColor(
-            if (effectiveNight) Color.rgb(4, 120, 87) else Color.rgb(6, 95, 70)
+            fullUiTokens?.accentContainerArgb
+                ?: if (effectiveNight) Color.rgb(4, 120, 87) else Color.rgb(6, 95, 70)
         )
         exitBadgeDrawable.setStroke(
             dp(1f).coerceAtLeast(1),
-            Color.rgb(167, 243, 208)
+            fullUiTokens?.let { com.example.theme.FullUiThemeCatalog.withAlpha(it.accentArgb, 170) }
+                ?: Color.rgb(167, 243, 208)
         )
+        exitBadgeView.setTextColor(fullUiTokens?.onAccentContainerArgb ?: Color.WHITE)
 
         distanceView.setTextColor(
             when {
                 isBandit -> banditGold
+                fullUiTokens != null && mode == SecondaryTurnPillMode.NEXT -> fullUiTokens.accentArgb
+                fullUiTokens != null -> fullUiTokens.textPrimaryArgb
                 effectiveNight -> if (mode == SecondaryTurnPillMode.NEXT) NEXT_BORDER_COLOR_ARGB else Color.rgb(226, 232, 240)
                 mode == SecondaryTurnPillMode.NEXT -> LIGHT_NEXT_BORDER_COLOR_ARGB
                 else -> Color.rgb(30, 41, 59)
             }
         )
         roadView.setTextColor(
-            if (effectiveNight) ROAD_TEXT_COLOR_ARGB else LIGHT_ROAD_TEXT_COLOR_ARGB
+            fullUiTokens?.textSecondaryArgb
+                ?: if (effectiveNight) ROAD_TEXT_COLOR_ARGB else LIGHT_ROAD_TEXT_COLOR_ARGB
         )
         arrowView.setColors(
             arrowColor = when {
                 isBandit -> banditGold
+                fullUiTokens != null && mode == SecondaryTurnPillMode.NEXT -> fullUiTokens.accentArgb
+                fullUiTokens != null -> fullUiTokens.textSecondaryArgb
                 effectiveNight -> if (mode == SecondaryTurnPillMode.NEXT) NEXT_BORDER_COLOR_ARGB else ROAD_TEXT_COLOR_ARGB
                 mode == SecondaryTurnPillMode.NEXT -> LIGHT_NEXT_BORDER_COLOR_ARGB
                 else -> LIGHT_ROAD_TEXT_COLOR_ARGB
             },
             bgColor = when {
                 isBandit -> Color.rgb(20, 20, 23)
+                fullUiTokens != null -> fullUiTokens.hudInnerSurfaceArgb
                 effectiveNight -> Color.rgb(22, 33, 52)
                 mode == SecondaryTurnPillMode.NEXT -> Color.rgb(224, 242, 254)
                 else -> Color.rgb(226, 232, 240)

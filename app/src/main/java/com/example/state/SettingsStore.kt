@@ -43,6 +43,7 @@ class SettingsStore(private val context: Context) {
 
     private object Keys {
         val APP_THEME_MODE = stringPreferencesKey("app_theme_mode")
+        val FULL_UI_THEME = stringPreferencesKey("full_ui_theme")
         val ALERT_THRESHOLD_MILES = floatPreferencesKey("alert_threshold_miles")
         val CORRIDOR_WIDTH_METERS = floatPreferencesKey("corridor_width_meters")
         val LOOKAHEAD_MILES = floatPreferencesKey("lookahead_miles")
@@ -320,6 +321,7 @@ class SettingsStore(private val context: Context) {
     private fun parseSettingsFromPreferences(prefs: Preferences): RadarHudSettings {
         val rawAppTheme = prefs[Keys.APP_THEME_MODE]
         val appThemeMode = AppThemeMode.entries.firstOrNull { it.name == rawAppTheme } ?: AppThemeMode.SYSTEM
+        val fullUiTheme = FullUiTheme.fromStorageName(prefs[Keys.FULL_UI_THEME])
         val rawMapMode = prefs[Keys.MAP_STYLE_MODE]
         val mapMode = MapStyleMode.entries.firstOrNull { it.name == rawMapMode } ?: MapStyleMode.AUTO
         val mapViewTheme = MapViewTheme.fromStorageName(prefs[Keys.MAP_VIEW_THEME])
@@ -339,6 +341,7 @@ class SettingsStore(private val context: Context) {
         val highwayMin = (prefs[Keys.HIGHWAY_MIN_MPH] ?: 55).coerceIn(cityMax + 10, 80)
         return RadarHudSettings(
             appThemeMode = appThemeMode,
+            fullUiTheme = fullUiTheme,
             alertThresholdMiles = prefs[Keys.ALERT_THRESHOLD_MILES] ?: 1.5f,
             corridorWidthMeters = prefs[Keys.CORRIDOR_WIDTH_METERS] ?: 45.0f,
             lookaheadMiles = prefs[Keys.LOOKAHEAD_MILES] ?: 5.0f,
@@ -1366,6 +1369,7 @@ class SettingsStore(private val context: Context) {
         settings: RadarHudSettings
     ) {
         prefs[Keys.APP_THEME_MODE] = settings.appThemeMode.name
+        prefs[Keys.FULL_UI_THEME] = settings.fullUiTheme.name
         prefs[Keys.ALERT_THRESHOLD_MILES] = settings.alertThresholdMiles
         prefs[Keys.CORRIDOR_WIDTH_METERS] = settings.corridorWidthMeters
         prefs[Keys.LOOKAHEAD_MILES] = settings.lookaheadMiles

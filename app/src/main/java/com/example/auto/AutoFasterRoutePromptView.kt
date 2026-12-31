@@ -38,6 +38,7 @@ class AutoFasterRoutePromptView(context: Context) : LinearLayout(context) {
     private val titleView: TextView
     private val savingsPillView: TextView
     private var lastIsNight: Boolean? = null
+    private var lastRuntimeThemeSignature: String? = null
     private var isCompactLowDpiMode: Boolean = false
 
     val isCompactLowDpi: Boolean get() = isCompactLowDpiMode
@@ -112,9 +113,24 @@ class AutoFasterRoutePromptView(context: Context) : LinearLayout(context) {
     }
 
     fun applyTheme(isNight: Boolean) {
-        if (lastIsNight == isNight) return
+        val runtimeTheme = com.example.theme.RuntimeThemeResolver.current()
+        if (lastIsNight == isNight && lastRuntimeThemeSignature == runtimeTheme.signature) return
         lastIsNight = isNight
-        if (isNight) {
+        lastRuntimeThemeSignature = runtimeTheme.signature
+        val fullUiTokens = if (runtimeTheme.isFullUiThemeActive && !runtimeTheme.isBanditOverride) {
+            com.example.theme.FullUiThemeCatalog.tokens(runtimeTheme.fullUiTheme, isNight)
+        } else {
+            null
+        }
+        cardDrawable.cornerRadius = dp((fullUiTokens?.cardCornerRadiusDp ?: 15).toFloat()).toFloat()
+        savingsPillDrawable.cornerRadius = dp((fullUiTokens?.controlCornerRadiusDp ?: 9).toFloat()).toFloat()
+        if (fullUiTokens != null) {
+            cardDrawable.setColor(fullUiTokens.hudSurfaceArgb)
+            cardDrawable.setStroke(dp(fullUiTokens.cardBorderWidthDp).coerceAtLeast(1), fullUiTokens.accentArgb)
+            titleView.setTextColor(fullUiTokens.textPrimaryArgb)
+            savingsPillDrawable.setColor(fullUiTokens.accentContainerArgb)
+            savingsPillView.setTextColor(fullUiTokens.onAccentContainerArgb)
+        } else if (isNight) {
             cardDrawable.setColor(Color.argb(242, 10, 26, 36))
             cardDrawable.setStroke(dp(1.8f).coerceAtLeast(1), Color.rgb(16, 185, 129))
             titleView.setTextColor(Color.WHITE)

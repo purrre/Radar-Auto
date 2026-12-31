@@ -107,6 +107,7 @@ import com.example.state.FavoriteDestination
 import com.example.state.FavoriteDestinationsStore
 import com.example.state.FavoriteEtaSummary
 import com.example.state.FavoriteSlotType
+import com.example.state.FullUiTheme
 import com.example.state.LatLngPoint
 import com.example.state.MapStyleMode
 import com.example.state.MapViewTheme
@@ -892,6 +893,7 @@ internal fun EntrancePinEditorDialog(
                     referencePoint = favoriteReferencePoint,
                     isHomeFavorite = favorite.slotType == FavoriteSlotType.HOME,
                     useDarkMap = useDarkMap,
+                    fullUiTheme = settings.fullUiTheme,
                     hasTomTomKey = hasTomTomKey,
                     tomTomKeyRevision = tomTomKeyRevision,
                     recenterPoint = recenterPoint,
@@ -1161,6 +1163,7 @@ private fun EntrancePinMapPicker(
     referencePoint: LatLngPoint?,
     isHomeFavorite: Boolean,
     useDarkMap: Boolean,
+    fullUiTheme: FullUiTheme,
     hasTomTomKey: Boolean,
     tomTomKeyRevision: Long,
     recenterPoint: LatLngPoint?,
@@ -1226,7 +1229,7 @@ private fun EntrancePinMapPicker(
     }
 
     // Apply MapThemeResolver tile stack (Satellite/Hybrid or Street) cleanly
-    LaunchedEffect(mapView, useDarkMap, selectedTheme, tomTomKeyRevision) {
+    LaunchedEffect(mapView, useDarkMap, fullUiTheme, selectedTheme, tomTomKeyRevision) {
         applyTileStackToMapView(
             mapView = mapView,
             context = context,
@@ -1235,7 +1238,8 @@ private fun EntrancePinMapPicker(
             existingLabelsOverlay = labelsTileOverlay,
             clearCache = false,
             forceTileSourceRefresh = false,
-            onLabelsOverlayUpdated = { labelsTileOverlay = it }
+            onLabelsOverlayUpdated = { labelsTileOverlay = it },
+            fullUiTheme = fullUiTheme
         )
     }
 

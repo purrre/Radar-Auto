@@ -72,6 +72,8 @@ class TripSummaryOverlayView(context: Context) : LinearLayout(context) {
 
     private var lastSummary: TripSummary? = null
     private var lastIsNight: Boolean? = null
+    private var lastFullUiTheme: com.example.state.FullUiTheme? = null
+    private var lastIsBanditMode: Boolean? = null
 
     private var autoDismissAnimator: ValueAnimator? = null
     private var autoDismissFraction: Float = 1f
@@ -484,7 +486,11 @@ class TripSummaryOverlayView(context: Context) : LinearLayout(context) {
     }
 
     fun refreshTheme(isNight: Boolean) {
-        if (lastIsNight == isNight) return
+        val fullUiTheme = com.example.state.RadarAppState.settings.value.fullUiTheme
+        val isBandit = com.example.state.RadarAppState.banditModeEnabled.value
+        if (lastIsNight == isNight && lastFullUiTheme == fullUiTheme && lastIsBanditMode == isBandit) return
+        lastFullUiTheme = fullUiTheme
+        lastIsBanditMode = isBandit
         val summary = lastSummary
         val traps = summary?.alertedSpeedTrapsEncountered ?: 0
         if (summary != null) {
@@ -499,8 +505,10 @@ class TripSummaryOverlayView(context: Context) : LinearLayout(context) {
         isElectricVehicle: Boolean = false
     ): CharSequence {
         val segments = formatMetadataSegments(summary, isElectricVehicle = isElectricVehicle)
-        val textArgb = if (isNight) COLOR_METADATA_TEXT_DARK else COLOR_METADATA_TEXT_LIGHT
-        val bulletArgb = COLOR_BULLET_SEPARATOR
+        val fullUiTokens = fullUiTokensOrNull(isNight)
+        val textArgb = fullUiTokens?.textPrimaryArgb
+            ?: if (isNight) COLOR_METADATA_TEXT_DARK else COLOR_METADATA_TEXT_LIGHT
+        val bulletArgb = fullUiTokens?.textMutedArgb ?: COLOR_BULLET_SEPARATOR
         val builder = SpannableStringBuilder()
         segments.forEachIndexed { idx, segment ->
             if (idx > 0) {
@@ -525,51 +533,82 @@ class TripSummaryOverlayView(context: Context) : LinearLayout(context) {
         return builder
     }
 
+
+    private fun fullUiTokensOrNull(isNight: Boolean): com.example.theme.FullUiThemeTokens? {
+        val fullUiTheme = com.example.state.RadarAppState.settings.value.fullUiTheme
+        if (com.example.state.RadarAppState.banditModeEnabled.value ||
+            fullUiTheme == com.example.state.FullUiTheme.OG
+        ) {
+            return null
+        }
+        return com.example.theme.FullUiThemeCatalog.tokens(fullUiTheme, isNight)
+    }
+
     private fun applyTheme(isNight: Boolean, trapsCount: Int) {
         lastIsNight = isNight
+        val fullUiTokens = fullUiTokensOrNull(isNight)
 
         // Outer overlay card surface
         background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(18f).toFloat()
-            if (isNight) {
-                setColor(Color.argb(245, 11, 17, 30)) // Deep Obsidian #0B111E
-                setStroke(dp(1.5f), Color.argb(200, 56, 189, 248)) // #38BDF8 subtle border
-            } else {
-                setColor(Color.argb(248, 248, 250, 252))
-                setStroke(dp(1.5f), Color.argb(210, 15, 23, 42))
+            cornerRadius = dp((fullUiTokens?.cardCornerRadiusDp ?: 18).toFloat()).toFloat()
+            when {
+                fullUiTokens != null -> {
+                    setColor(fullUiTokens.hudSurfaceArgb)
+                    setStroke(
+                        dp(fullUiTokens.cardBorderWidthDp),
+                        fullUiTokens.hudStrokeArgb
+                    )
+                }
+                isNight -> {
+                    setColor(Color.argb(245, 11, 17, 30)) // Deep Obsidian #0B111E
+                    setStroke(dp(1.5f), Color.argb(200, 56, 189, 248)) // #38BDF8 subtle border
+                }
+                else -> {
+                    setColor(Color.argb(248, 248, 250, 252))
+                    setStroke(dp(1.5f), Color.argb(210, 15, 23, 42))
+                }
             }
         }
 
         progressTrackContainer.setBackgroundColor(
-            if (isNight) COLOR_PROGRESS_TRACK else Color.rgb(203, 213, 225)
+            fullUiTokens?.hudInnerSurfaceArgb
+                ?: if (isNight) COLOR_PROGRESS_TRACK else Color.rgb(203, 213, 225)
         )
         progressFillView.setBackgroundColor(
-            if (isAutoDismissPaused) COLOR_AMBER_ACCENT else COLOR_PROGRESS_ACTIVE
+            if (isAutoDismissPaused) COLOR_AMBER_ACCENT else fullUiTokens?.accentArgb ?: COLOR_PROGRESS_ACTIVE
         )
 
-        val primaryText = if (isNight) COLOR_TEXT_PRIMARY_DARK else Color.rgb(15, 23, 42)
-        val secondaryText = if (isNight) Color.rgb(203, 213, 225) else Color.rgb(51, 65, 85)
-        val mutedText = if (isNight) Color.rgb(148, 163, 184) else Color.rgb(71, 85, 105)
+        val primaryText = fullUiTokens?.textPrimaryArgb
+            ?: if (isNight) COLOR_TEXT_PRIMARY_DARK else Color.rgb(15, 23, 42)
+        val secondaryText = fullUiTokens?.textSecondaryArgb
+            ?: if (isNight) Color.rgb(203, 213, 225) else Color.rgb(51, 65, 85)
+        val mutedText = fullUiTokens?.textMutedArgb
+            ?: if (isNight) Color.rgb(148, 163, 184) else Color.rgb(71, 85, 105)
 
         titleView.setTextColor(primaryText)
         destinationView.setTextColor(secondaryText)
         dismissHintView.setTextColor(if (isAutoDismissPaused) COLOR_AMBER_ACCENT else mutedText)
 
         // Neutral stat tiles (Total Distance & Avg Speed)
-        val tileBgColor = if (isNight) COLOR_SLATE_TILE_DARK else Color.rgb(226, 232, 240)
-        val tileStrokeColor = if (isNight) COLOR_SLATE_BORDER_DARK else Color.rgb(148, 163, 184)
+        val tileBgColor = fullUiTokens?.hudInnerSurfaceArgb
+            ?: if (isNight) COLOR_SLATE_TILE_DARK else Color.rgb(226, 232, 240)
+        val tileStrokeColor = fullUiTokens?.outlineArgb
+            ?: if (isNight) COLOR_SLATE_BORDER_DARK else Color.rgb(148, 163, 184)
 
         listOf(distanceTile, avgSpeedTile).forEach { tile ->
             tile.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(14f).toFloat()
+                cornerRadius = dp((fullUiTokens?.controlCornerRadiusDp ?: 14).toFloat()).toFloat()
                 setColor(tileBgColor)
-                setStroke(dp(1f), tileStrokeColor)
+                setStroke(dp(fullUiTokens?.cardBorderWidthDp ?: 1f), tileStrokeColor)
             }
         }
 
-        distanceValueView.setTextColor(if (isNight) Color.rgb(56, 189, 248) else Color.rgb(3, 105, 161))
+        distanceValueView.setTextColor(
+            fullUiTokens?.accentArgb
+                ?: if (isNight) Color.rgb(56, 189, 248) else Color.rgb(3, 105, 161)
+        )
         distanceLabelView.setTextColor(mutedText)
 
         avgSpeedValueView.setTextColor(primaryText)
@@ -596,7 +635,7 @@ class TripSummaryOverlayView(context: Context) : LinearLayout(context) {
 
         speedTrapsTileContainer.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(14f).toFloat()
+            cornerRadius = dp((fullUiTokens?.controlCornerRadiusDp ?: 14).toFloat()).toFloat()
             setColor(tileBgColor)
             setStroke(dp(1f), if (trapsCount > 0) Color.argb(120, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)) else tileStrokeColor)
         }

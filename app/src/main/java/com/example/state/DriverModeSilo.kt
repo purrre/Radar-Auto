@@ -1006,6 +1006,7 @@ object DriverModeSilo {
     fun encodeProfileSnapshot(settings: RadarHudSettings): String {
         val json = JSONObject()
         json.put("appThemeMode", settings.appThemeMode.name)
+        json.put("fullUiTheme", settings.fullUiTheme.name)
         json.put("alertThresholdMiles", settings.alertThresholdMiles.toDouble())
         json.put("corridorWidthMeters", settings.corridorWidthMeters.toDouble())
         json.put("lookaheadMiles", settings.lookaheadMiles.toDouble())
@@ -1185,6 +1186,9 @@ object DriverModeSilo {
                 appThemeMode = json.optString("appThemeMode", fallback.appThemeMode.name).let { name ->
                     AppThemeMode.entries.firstOrNull { it.name == name } ?: fallback.appThemeMode
                 },
+                fullUiTheme = FullUiTheme.fromStorageName(
+                    json.optString("fullUiTheme", fallback.fullUiTheme.name)
+                ),
                 alertThresholdMiles = json.optDouble(
                     "alertThresholdMiles",
                     fallback.alertThresholdMiles.toDouble()

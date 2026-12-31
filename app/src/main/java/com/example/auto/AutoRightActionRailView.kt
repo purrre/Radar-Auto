@@ -200,6 +200,7 @@ class AutoRightActionRailView(context: Context) : LinearLayout(context) {
 
     private var lastIsNight: Boolean? = null
     private var lastIsBanditMode: Boolean? = null
+    private var lastFullUiTheme: com.example.state.FullUiTheme? = null
     private var lastIsNavigating: Boolean? = null
     var isCompactLowDpiMode: Boolean = false
         private set
@@ -365,11 +366,21 @@ class AutoRightActionRailView(context: Context) : LinearLayout(context) {
 
     fun updateState(isNight: Boolean, isNavigating: Boolean) {
         val isBandit = com.example.state.RadarAppState.banditModeEnabled.value
-        val themeChanged = lastIsNight != isNight || lastIsBanditMode != isBandit
+        val storedFullUiTheme = com.example.state.RadarAppState.settings.value.fullUiTheme
+        val effectiveFullUiTheme = if (isBandit) com.example.state.FullUiTheme.OG else storedFullUiTheme
+        val fullUiTokens = if (effectiveFullUiTheme != com.example.state.FullUiTheme.OG) {
+            com.example.theme.FullUiThemeCatalog.tokens(effectiveFullUiTheme, isNight)
+        } else {
+            null
+        }
+        val themeChanged = lastIsNight != isNight ||
+            lastIsBanditMode != isBandit ||
+            lastFullUiTheme != effectiveFullUiTheme
         val navChanged = lastIsNavigating != isNavigating
         if (!themeChanged && !navChanged) return
         lastIsNight = isNight
         lastIsBanditMode = isBandit
+        lastFullUiTheme = effectiveFullUiTheme
         lastIsNavigating = isNavigating
 
         if (navChanged) {
@@ -387,9 +398,19 @@ class AutoRightActionRailView(context: Context) : LinearLayout(context) {
         val banditGold = Color.rgb(212, 175, 55)         // #D4AF37
         val banditGlossBlack = Color.argb(242, 9, 9, 11) // #09090B
 
+        containerBg.cornerRadius = dp(
+            fullUiTokens?.controlCornerRadiusDp?.toFloat()
+                ?: if (isCompactLowDpiMode) 15f else 18f
+        ).toFloat()
         if (isBandit) {
             containerBg.setColor(banditGlossBlack)
             containerBg.setStroke(dp(2.5f).coerceAtLeast(1), banditGold)
+        } else if (fullUiTokens != null) {
+            containerBg.setColor(fullUiTokens.hudSurfaceArgb)
+            containerBg.setStroke(
+                dp(fullUiTokens.cardBorderWidthDp).coerceAtLeast(1),
+                fullUiTokens.hudStrokeArgb
+            )
         } else {
             // High-contrast dark translucent backing container keeps icons crisp over heatmap blobs
             containerBg.setColor(CONTAINER_BG_ARGB)
@@ -399,17 +420,35 @@ class AutoRightActionRailView(context: Context) : LinearLayout(context) {
             )
         }
 
-        val fillColor = if (isBandit) Color.argb(238, 20, 20, 23) else Color.argb(235, 15, 23, 42)
+        val fillColor = when {
+            isBandit -> Color.argb(238, 20, 20, 23)
+            fullUiTokens != null -> fullUiTokens.hudInnerSurfaceArgb
+            else -> Color.argb(235, 15, 23, 42)
+        }
         val strokeColor = when {
             isBandit -> Color.argb(210, 212, 175, 55)
+            fullUiTokens != null -> com.example.theme.FullUiThemeCatalog.withAlpha(fullUiTokens.outlineArgb, 215)
             isNight -> Color.argb(190, 0, 229, 255)
             else -> Color.argb(210, 148, 163, 184)
         }
-        val iconTint = if (isBandit) banditGold else Color.WHITE
-        val accentTint = if (isBandit) banditGold else Color.rgb(0, 229, 255)
-        val strokePx = dp(1.2f).coerceAtLeast(1)
+        val iconTint = when {
+            isBandit -> banditGold
+            fullUiTokens != null -> fullUiTokens.textPrimaryArgb
+            else -> Color.WHITE
+        }
+        val accentTint = when {
+            isBandit -> banditGold
+            fullUiTokens != null -> fullUiTokens.accentArgb
+            else -> Color.rgb(0, 229, 255)
+        }
+        val strokePx = dp(fullUiTokens?.cardBorderWidthDp ?: 1.2f).coerceAtLeast(1)
+        val slotCornerPx = dp(
+            fullUiTokens?.controlCornerRadiusDp?.toFloat()
+                ?: if (isCompactLowDpiMode) 11f else 13f
+        ).toFloat()
 
         allSlots.forEach { slot ->
+            slot.bg.cornerRadius = slotCornerPx
             slot.bg.setColor(fillColor)
             slot.bg.setStroke(strokePx, strokeColor)
             val tint = if (slot.action == RightRailAction.SMART_CONTEXT && isNavigating) {

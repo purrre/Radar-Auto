@@ -7,6 +7,10 @@ import com.example.heatmap.AutoMuteIntelligenceEngine
 import com.example.heatmap.HeatmapClusterEngine
 import com.example.overlays.MachEHeadlightController
 import com.example.service.AddressDisplayFormatter
+import com.example.state.AppThemeMode
+import com.example.state.FullUiTheme
+import com.example.state.MapStyleMode
+import com.example.state.MapViewTheme
 import com.example.state.MysteryAnimationFrame
 import com.example.state.RadarAppState
 import com.example.state.ReactiveAvatarEffectsState
@@ -35,6 +39,13 @@ import java.util.Locale
 internal class RadarNavStateObserver(
     private val screen: RadarNavScreen
 ) {
+    private data class MapVisualSettingsKey(
+        val fullUiTheme: FullUiTheme,
+        val mapStyleMode: MapStyleMode,
+        val mapViewTheme: MapViewTheme,
+        val appThemeMode: AppThemeMode
+    )
+
     private data class OverlaySettingsKey(
         val showHeatmap: Boolean,
         val showSabreHeatmap: Boolean,
@@ -49,6 +60,7 @@ internal class RadarNavStateObserver(
     )
 
     private var lastOverlaySettingsKey: OverlaySettingsKey? = null
+    private var lastMapVisualSettingsKey: MapVisualSettingsKey? = null
     private var lastHeadingUpSetting: Boolean = RadarAppState.settings.value.mapHeadingUp
     private var lastVoiceToastState: VoiceListeningState? = null
     private var lastThreatSummaryToastAtMs: Long = 0L
@@ -218,6 +230,21 @@ internal class RadarNavStateObserver(
         }
         screen.screenScope.launch {
             RadarAppState.settings.collect { updated ->
+                val mapVisualKey = MapVisualSettingsKey(
+                    fullUiTheme = updated.fullUiTheme,
+                    mapStyleMode = updated.mapStyleMode,
+                    mapViewTheme = updated.mapViewTheme,
+                    appThemeMode = updated.appThemeMode
+                )
+                if (mapVisualKey != lastMapVisualSettingsKey) {
+                    val hadVisualKey = lastMapVisualSettingsKey != null
+                    lastMapVisualSettingsKey = mapVisualKey
+                    if (hadVisualKey) {
+                        screen.surfaceController.applyAutomaticMapStyle()
+                        screen.surfaceController.renderRouteCorridor()
+                        screen.surfaceController.refreshVehicleMarkerHeadlights()
+                    }
+                }
                 if (updated.mapHeadingUp != lastHeadingUpSetting) {
                     lastHeadingUpSetting = updated.mapHeadingUp
                     screen.surfaceController.applyMapOrientationForCurrentMode()
