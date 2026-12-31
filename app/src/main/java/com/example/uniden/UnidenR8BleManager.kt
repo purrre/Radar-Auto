@@ -109,8 +109,7 @@ class UnidenR8BleManager(
         private const val TAG = "UnidenR8BleManager"
         const val SESSION_DISCOVERY_SCAN_MS = 6_000L
         private const val DEFAULT_SCAN_DURATION_MS = 12_000L
-        private const val RECONNECT_BASE_DELAY_MS = 4_000L
-        private const val RECONNECT_MAX_DELAY_MS = 30_000L
+        private const val GATT_CONNECT_ATTEMPT_TIMEOUT_MS = 25_000L
         private const val TX_SAFETY_TIMEOUT_MS = 220L
         internal const val R8W_FALLBACK_TX_STAGGER_MS = 120L
         private const val CCCD_SAFETY_TIMEOUT_MS = 1_500L
@@ -120,8 +119,6 @@ class UnidenR8BleManager(
         private const val RSSI_LOG_INTERVAL_MS = 30_000L
         private const val RSSI_DROP_LOG_DELTA_DBM = 8
         private const val RSSI_WEAK_THRESHOLD_DBM = -85
-        internal const val MAX_COLD_START_DISCOVERY_RETRIES = 3
-        private val COLD_START_RETRY_DELAYS_MS = longArrayOf(8_000L, 12_000L, 15_000L)
         private const val SCAN_CODE1_RECOVERY_DELAY_MS = 350L
 
         private val UNIDEN_MODEL_R4_REGEX = Regex("""\bR4W?\b|^R4W?[@_\-\s]|UNIDEN[\s_\-]*R4W?""")
@@ -307,10 +304,8 @@ class UnidenR8BleManager(
             isManualDisconnect: Boolean
         ): Boolean = isScanning && isActiveScanUnfiltered && !isManualDisconnect
 
-        internal fun computeReconnectDelayMs(attempt: Int): Long {
-            val clamped = attempt.coerceIn(0, 4)
-            return (RECONNECT_BASE_DELAY_MS shl clamped).coerceAtMost(RECONNECT_MAX_DELAY_MS)
-        }
+        internal fun computeReconnectDelayMs(attempt: Int, stableTargetKey: String = ""): Long =
+            BleAutoConnectPolicy.computeReconnectDelayMs(attempt, stableTargetKey)
 
         fun hasBluetoothPermissions(context: Context): Boolean {
             return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -452,6 +447,8 @@ class UnidenR8BleManager(
     private var activeProfileLabel: String = "Uniden B6xx"
     private var targetDevice: BluetoothDevice? = null
     private var reconnectJob: Job? = null
+    private var connectAttemptTimeoutJob: Job? = null
+    private var stableConnectionResetJob: Job? = null
     private var scanTimeoutJob: Job? = null
     private var txTimeoutJob: Job? = null
     private var txStaggerJob: Job? = null
@@ -494,6 +491,12 @@ class UnidenR8BleManager(
     private var screenOffReceiverRegistered: Boolean = false
     @Volatile
     private var activeScanIsUnfiltered: Boolean = false
+    private val bluetoothStateReceiverLock = Any()
+    @Volatile
+    private var bluetoothStateReceiverRegistered: Boolean = false
+    private val bleBackgroundScanController = BleBackgroundScanController(
+        context.applicationContext ?: context
+    )
 
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
@@ -502,8 +505,42 @@ class UnidenR8BleManager(
         }
     }
 
+    private val bluetoothStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context?, intent: Intent?) {
+            if (intent?.action != BluetoothAdapter.ACTION_STATE_CHANGED) return
+            val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+            handleBluetoothAdapterStateChanged(state)
+        }
+    }
+
     init {
         BlePacketLogger.init(context)
+        registerBluetoothStateReceiver()
+    }
+
+    private fun registerBluetoothStateReceiver() {
+        synchronized(bluetoothStateReceiverLock) {
+            if (bluetoothStateReceiverRegistered) return
+            val appCtx = context.applicationContext ?: context
+            runCatching {
+                ContextCompat.registerReceiver(
+                    appCtx,
+                    bluetoothStateReceiver,
+                    IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),
+                    ContextCompat.RECEIVER_EXPORTED
+                )
+                bluetoothStateReceiverRegistered = true
+            }
+        }
+    }
+
+    private fun unregisterBluetoothStateReceiver() {
+        synchronized(bluetoothStateReceiverLock) {
+            if (!bluetoothStateReceiverRegistered) return
+            val appCtx = context.applicationContext ?: context
+            runCatching { appCtx.unregisterReceiver(bluetoothStateReceiver) }
+            bluetoothStateReceiverRegistered = false
+        }
     }
 
     private fun isScreenInteractive(): Boolean {
@@ -535,6 +572,177 @@ class UnidenR8BleManager(
             runCatching { appCtx.unregisterReceiver(screenOffReceiver) }
             screenOffReceiverRegistered = false
         }
+    }
+
+    internal fun handleBluetoothAdapterStateChanged(state: Int) {
+        when (BleAutoConnectPolicy.mapBluetoothAdapterState(state)) {
+            BleAutoConnectPolicy.BluetoothAdapterEvent.TURNED_ON -> handleBluetoothAdapterTurnedOn()
+            BleAutoConnectPolicy.BluetoothAdapterEvent.TURNED_OFF -> handleBluetoothAdapterTurnedOff()
+            BleAutoConnectPolicy.BluetoothAdapterEvent.TRANSITIONING -> {
+                if (state == BluetoothAdapter.STATE_TURNING_OFF) {
+                    handleBluetoothAdapterTurnedOff()
+                }
+            }
+            BleAutoConnectPolicy.BluetoothAdapterEvent.UNKNOWN -> Unit
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun handleBluetoothAdapterTurnedOff() {
+        lastDisconnectReason = "bluetooth_off"
+        connectAttemptTimeoutJob?.cancel()
+        connectAttemptTimeoutJob = null
+        stableConnectionResetJob?.cancel()
+        stableConnectionResetJob = null
+        reconnectJob?.cancel()
+        reconnectJob = null
+        sessionDiscoveryDeadlineJob?.cancel()
+        sessionDiscoveryDeadlineJob = null
+        sessionDiscoveryRetryJob?.cancel()
+        sessionDiscoveryRetryJob = null
+        scanCode1RecoveryJob?.cancel()
+        scanCode1RecoveryJob = null
+        val hadActiveOrInFlightLink = synchronized(gattLifecycleLock) {
+            gatt != null || isConnectingGatt || isGattHandshakeActive || isGattReady
+        }
+        val effectiveWasConnected = resolveEffectiveWasConnected()
+        stopBleScanInternal(updateStandaloneIfIdle = false)
+        closeGattOnly()
+        if (hadActiveOrInFlightLink) {
+            unidenAdapter.onGattDisconnected(unexpected = effectiveWasConnected && !manualDisconnect)
+            onAlertReceived(null)
+        }
+        val connState = RadarAppState.unidenConnectionState.value
+        if (connState is UnidenConnectionState.Connected ||
+            connState is UnidenConnectionState.Connecting ||
+            connState is UnidenConnectionState.Scanning
+        ) {
+            RadarAppState.updateDetectorSessionMode(DetectorSessionMode.STANDALONE_GPS)
+            RadarAppState.updateUnidenConnectionState(UnidenConnectionState.Disconnected)
+        }
+        syncOpportunisticBackgroundScan(reason = "bluetooth_off")
+        BlePacketLogger.logDiagnosticEvent(
+            eventType = "BLE_ADAPTER_OFF",
+            detail = "hadActiveOrInFlightLink=$hadActiveOrInFlightLink, wasConnected=$effectiveWasConnected",
+            characteristicLabel = "BTCTL",
+            flushImmediately = true
+        )
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun handleBluetoothAdapterTurnedOn() {
+        BlePacketLogger.logDiagnosticEvent(
+            eventType = "BLE_ADAPTER_ON",
+            detail = "manual=$manualDisconnect",
+            characteristicLabel = "BTCTL",
+            flushImmediately = true
+        )
+        if (manualDisconnect) {
+            syncOpportunisticBackgroundScan(reason = "bluetooth_on_manual_disconnect", forceRestart = true)
+            return
+        }
+        if (!hasBluetoothPermissions()) {
+            syncOpportunisticBackgroundScan(reason = "bluetooth_on_missing_permissions", forceRestart = true)
+            return
+        }
+        reconnectAttempt = 0
+        passiveDiscoveryRetryCount = 0
+        sessionDiscoveryRetryJob?.cancel()
+        sessionDiscoveryRetryJob = null
+
+        val currentState = RadarAppState.unidenConnectionState.value
+        val alreadyActive = synchronized(gattLifecycleLock) {
+            currentState is UnidenConnectionState.Connected ||
+                currentState is UnidenConnectionState.Connecting ||
+                isConnectingGatt ||
+                isGattHandshakeActive ||
+                isGattReady ||
+                isExternalAdapterConnected?.invoke() == true ||
+                isExternalAdapterConnecting?.invoke() == true
+        }
+        if (alreadyActive) {
+            syncOpportunisticBackgroundScan(reason = "bluetooth_on_already_active", forceRestart = true)
+            return
+        }
+
+        val selectedAdapterType = currentSelectedAdapterType()
+        val preferred = resolveEffectivePreferredAddress(lastPassivePreferredAddress, selectedAdapterType)
+        val hasKnownTarget = preferred.isNotBlank() ||
+            targetDevice != null ||
+            hasConfiguredOrBondedDetector(preferred)
+        if (!hasKnownTarget) {
+            syncOpportunisticBackgroundScan(reason = "bluetooth_on_no_known_target", forceRestart = true)
+            return
+        }
+
+        syncOpportunisticBackgroundScan(reason = "bluetooth_on", forceRestart = true)
+        RadarAppState.appendLog(
+            "R8 BLE",
+            "Bluetooth adapter ON — restarting bounded detector auto-connect discovery"
+        )
+        startSessionDiscoveryScanInternal(
+            preferredAddress = preferred,
+            durationMs = SESSION_DISCOVERY_SCAN_MS,
+            resetSessionConnectedFlag = false,
+            isRetry = false
+        )
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun syncOpportunisticBackgroundScan(reason: String, forceRestart: Boolean = false) {
+        val selectedAdapterType = currentSelectedAdapterType()
+        val currentState = RadarAppState.unidenConnectionState.value
+        val externalActive = isExternalAdapterConnected?.invoke() == true ||
+            isExternalAdapterConnecting?.invoke() == true
+        val scanInProgress = currentState is UnidenConnectionState.Scanning || isScanning
+        val activeOrConnecting = synchronized(gattLifecycleLock) {
+            currentState is UnidenConnectionState.Connected ||
+                currentState is UnidenConnectionState.Connecting ||
+                isConnectingGatt ||
+                isGattHandshakeActive ||
+                isGattReady
+        }
+        val preferred = resolveEffectivePreferredAddress(lastPassivePreferredAddress, selectedAdapterType)
+        val bondedDetectorAddresses = if (hasBluetoothPermissions() && bluetoothAdapter?.isEnabled == true) {
+            runCatching { bluetoothAdapter?.bondedDevices.orEmpty() }
+                .getOrElse { emptySet() }
+                .filter { device ->
+                    matchesBondedOrConnectedFallback(device, selectedAdapterType) ||
+                        device.address.equals(preferred, ignoreCase = true)
+                }
+                .mapNotNull { it.address }
+                .toSet()
+        } else {
+            emptySet()
+        }
+        val knownAddresses = buildSet {
+            addAll(bondedDetectorAddresses)
+            targetDevice?.address?.let { add(it) }
+        }
+        val hasKnownTarget = preferred.isNotBlank() || knownAddresses.isNotEmpty()
+        val gate = BleAutoConnectPolicy.AutoConnectGate(
+            manualDisconnect = manualDisconnect,
+            hasPermissions = hasBluetoothPermissions(),
+            adapterEnabled = bluetoothAdapter?.isEnabled == true,
+            hasKnownTarget = hasKnownTarget,
+            activeOrConnecting = activeOrConnecting,
+            externalAdapterActive = externalActive
+        )
+        val action = BleAutoConnectPolicy.resolveAutoConnectAction(gate)
+        // Keep the hardware-filtered pending scan armed while connected as a process-death
+        // watchdog; the detector normally stops advertising while connected, and wake events
+        // remain throttled if it does not.
+        val shouldRegister = !scanInProgress &&
+            (action == BleAutoConnectPolicy.AutoConnectAction.CONNECT_OR_SCAN ||
+                action == BleAutoConnectPolicy.AutoConnectAction.ALREADY_ACTIVE)
+        bleBackgroundScanController.syncRegistration(
+            shouldBeRegistered = shouldRegister,
+            preferredAddress = preferred,
+            bondedDetectorAddresses = knownAddresses,
+            adapterType = selectedAdapterType,
+            reason = reason,
+            forceRestart = forceRestart
+        )
     }
 
     @SuppressLint("MissingPermission")
@@ -763,7 +971,14 @@ class UnidenR8BleManager(
         },
         onConnectRequested = {
             val selectedAdapterType = currentSelectedAdapterType()
-            if (selectedAdapterType != AdapterType.V1_GEN2) {
+            if (manualDisconnect) {
+                BlePacketLogger.logDiagnosticEvent(
+                    eventType = "AUTO_CONNECT_SUPPRESSED",
+                    detail = "reason=manual_disconnect, trigger=watchdog_adapter",
+                    characteristicLabel = "RECON",
+                    flushImmediately = true
+                )
+            } else if (selectedAdapterType != AdapterType.V1_GEN2) {
                 val preferred = resolveEffectivePreferredAddress(
                     preferredAddress = RadarAppState.settings.value.preferredR8Address,
                     selectedAdapterType = selectedAdapterType
@@ -771,11 +986,15 @@ class UnidenR8BleManager(
                 val rssiStr = lastRssiDbm?.let { "${it}dBm" } ?: "N/A"
                 BlePacketLogger.logDiagnosticEvent(
                     eventType = "RECONNECT_ATTEMPT",
-                    detail = "source=watchdog_adapter, attempt=$reconnectAttempt, backoffDelayMs=0, isInteractive=${isScreenInteractive()}, rssi=$rssiStr, target=${preferred.ifBlank { targetDevice?.address ?: "scan" }}",
+                    detail = "source=watchdog_adapter, attempt=$reconnectAttempt, backoffDelayMs=0, isInteractive=${isScreenInteractive()}, rssi=$rssiStr, target=${BleAutoConnectPolicy.redactBluetoothAddress(preferred.ifBlank { targetDevice?.address.orEmpty() })}",
                     characteristicLabel = "RECON",
                     flushImmediately = true
                 )
-                autoConnectPreferredOrR8(preferred, scanIfUnpaired = true)
+                autoConnectPreferredOrR8(
+                    preferredAddress = preferred,
+                    scanIfUnpaired = true,
+                    clearManualDisconnect = false
+                )
             }
         },
         onDisconnectRequested = {
@@ -834,6 +1053,16 @@ class UnidenR8BleManager(
 
     fun wasDetectorConnectedThisSession(): Boolean = resolveEffectiveWasConnected()
 
+    /** Re-evaluates the saved detector endpoint after settings changes without starting a scan. */
+    fun refreshAutoConnectTargetFromSettings() {
+        val selectedAdapterType = currentSelectedAdapterType()
+        lastPassivePreferredAddress = resolveEffectivePreferredAddress(
+            preferredAddress = RadarAppState.settings.value.preferredR8Address,
+            selectedAdapterType = selectedAdapterType
+        )
+        syncOpportunisticBackgroundScan(reason = "detector_settings_changed", forceRestart = true)
+    }
+
     private fun resolveEffectiveWasConnected(): Boolean {
         val connected = wasDetectorConnectedThisSession ||
             packetCounter > 0L ||
@@ -859,13 +1088,15 @@ class UnidenR8BleManager(
     fun startSessionDiscoveryScan(
         preferredAddress: String = "",
         durationMs: Long = SESSION_DISCOVERY_SCAN_MS,
-        resetSessionConnectedFlag: Boolean = false
+        resetSessionConnectedFlag: Boolean = false,
+        clearManualDisconnect: Boolean = true
     ) {
         startSessionDiscoveryScanInternal(
             preferredAddress = preferredAddress,
             durationMs = durationMs,
             resetSessionConnectedFlag = resetSessionConnectedFlag,
-            isRetry = false
+            isRetry = false,
+            clearManualDisconnect = clearManualDisconnect
         )
     }
 
@@ -874,8 +1105,18 @@ class UnidenR8BleManager(
         preferredAddress: String,
         durationMs: Long,
         resetSessionConnectedFlag: Boolean,
-        isRetry: Boolean
+        isRetry: Boolean,
+        clearManualDisconnect: Boolean = false
     ) {
+        if (manualDisconnect && !clearManualDisconnect) {
+            BlePacketLogger.logDiagnosticEvent(
+                eventType = "AUTO_CONNECT_SUPPRESSED",
+                detail = "reason=manual_disconnect, trigger=session_discovery",
+                characteristicLabel = "RECON"
+            )
+            syncOpportunisticBackgroundScan(reason = "session_discovery_manual_disconnect")
+            return
+        }
         val currentState = RadarAppState.unidenConnectionState.value
         val externalConnected = isExternalAdapterConnected?.invoke() == true
         val hasActiveConnectedGatt = synchronized(gattLifecycleLock) {
@@ -937,7 +1178,9 @@ class UnidenR8BleManager(
         sessionDiscoveryDeadlineJob = null
         sessionDiscoveryRetryJob?.cancel()
         sessionDiscoveryRetryJob = null
-        manualDisconnect = false
+        if (clearManualDisconnect) {
+            manualDisconnect = false
+        }
         if (!isRetry) {
             passiveDiscoveryRetryCount = 0
         }
@@ -1094,6 +1337,9 @@ class UnidenR8BleManager(
             bondedDetectorAddresses = bondedCandidateAddresses,
             adapterType = selectedAdapterType
         )
+        // The active discovery scan is tightly bounded to a few seconds; use low latency there
+        // for reliable first-vehicle-start detection. Long-lived background presence detection is
+        // handled separately by the low-power PendingIntent scan controller.
         val settings = ScanSettings.Builder()
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
             .build()
@@ -1145,20 +1391,21 @@ class UnidenR8BleManager(
         if (manualDisconnect || wasDetectorConnectedThisSession) return
         if (!hasBluetoothPermissions() || bluetoothAdapter?.isEnabled != true) return
         if (!hasConfiguredOrBondedDetector(lastPassivePreferredAddress)) return
-        if (passiveDiscoveryRetryCount >= MAX_COLD_START_DISCOVERY_RETRIES) {
-            RadarAppState.appendLog(
-                "R8 BLE",
-                "Configured detector not found after $MAX_COLD_START_DISCOVERY_RETRIES cold-start retries — staying in Standalone GPS"
-            )
-            return
-        }
         val attemptIndex = passiveDiscoveryRetryCount
-        val delayMs = COLD_START_RETRY_DELAYS_MS[attemptIndex.coerceIn(0, COLD_START_RETRY_DELAYS_MS.lastIndex)]
-        passiveDiscoveryRetryCount += 1
+        val delayMs = BleAutoConnectPolicy.computeColdStartRediscoveryDelayMs(
+            attempt = attemptIndex,
+            stableTargetKey = lastPassivePreferredAddress
+        )
+        passiveDiscoveryRetryCount = (passiveDiscoveryRetryCount + 1).coerceAtMost(Int.MAX_VALUE - 1)
         sessionDiscoveryRetryJob?.cancel()
         RadarAppState.appendLog(
             "R8 BLE",
-            "Configured detector missed ${lastPassiveDurationMs / 1000}s window — scheduling retry #$passiveDiscoveryRetryCount in ${delayMs / 1000}s"
+            "Configured detector missed ${lastPassiveDurationMs / 1000}s window — scheduling bounded retry #$passiveDiscoveryRetryCount in ${delayMs / 1000}s"
+        )
+        BlePacketLogger.logDiagnosticEvent(
+            eventType = "COLD_START_REDISCOVERY_SCHEDULED",
+            detail = "attempt=$passiveDiscoveryRetryCount, backoffDelayMs=$delayMs, target=${BleAutoConnectPolicy.redactBluetoothAddress(lastPassivePreferredAddress)}",
+            characteristicLabel = "RECON"
         )
         sessionDiscoveryRetryJob = scope.launch {
             delay(delayMs)
@@ -1228,6 +1475,7 @@ class UnidenR8BleManager(
         RadarAppState.updateDetectorGpsLocked(null)
         RadarAppState.updateDetectorHardwareMuteReason(null)
         RadarAppState.appendLog("R8 BLE", logReason)
+        syncOpportunisticBackgroundScan(reason = "standalone_gps")
     }
 
     @SuppressLint("MissingPermission")
@@ -1400,6 +1648,7 @@ class UnidenR8BleManager(
         if (wasScanning) {
             RadarAppState.appendLog("R8 BLE", "Stopped BLE scan (${scannedEntries.size} devices found)")
         }
+        syncOpportunisticBackgroundScan(reason = "active_scan_stopped")
     }
 
     private val leScanCallback: ScanCallback = object : ScanCallback() {
@@ -1610,7 +1859,22 @@ class UnidenR8BleManager(
     }
 
     @SuppressLint("MissingPermission")
-    fun autoConnectPreferredOrR8(preferredAddress: String, scanIfUnpaired: Boolean = true) {
+    fun autoConnectPreferredOrR8(
+        preferredAddress: String,
+        scanIfUnpaired: Boolean = true,
+        clearManualDisconnect: Boolean = true
+    ) {
+        if (clearManualDisconnect) {
+            manualDisconnect = false
+        } else if (manualDisconnect) {
+            BlePacketLogger.logDiagnosticEvent(
+                eventType = "AUTO_CONNECT_SUPPRESSED",
+                detail = "reason=manual_disconnect, trigger=preferred_auto_connect",
+                characteristicLabel = "RECON",
+                flushImmediately = true
+            )
+            return
+        }
         if (!hasBluetoothPermissions()) {
             RadarAppState.updateUnidenConnectionState(
                 UnidenConnectionState.PairingRequired("Grant Bluetooth permissions to connect to your radar detector.")
@@ -1824,6 +2088,7 @@ class UnidenR8BleManager(
             return
         }
 
+        var connectStartFailed = false
         synchronized(gattLifecycleLock) {
             val existingGatt = gatt
             val sameTarget = targetDevice?.address.equals(device.address, ignoreCase = true) ||
@@ -1868,12 +2133,28 @@ class UnidenR8BleManager(
             RadarAppState.updateUnidenConnectionState(UnidenConnectionState.Connecting(deviceName))
             RadarAppState.appendLog("R8 BLE", "Connecting GATT to $deviceName (${device.address})")
 
-            gatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
-            if (gatt == null) {
+            val newGatt = runCatching {
+                device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+            }.onFailure { err ->
+                BlePacketLogger.logDiagnosticEvent(
+                    eventType = "GATT_CONNECT_START_FAILED",
+                    detail = "error=${err.javaClass.simpleName}, target=${BleAutoConnectPolicy.redactBluetoothAddress(device.address)}",
+                    characteristicLabel = "RECON",
+                    flushImmediately = true
+                )
+            }.getOrNull()
+            gatt = newGatt
+            if (newGatt != null) {
+                armConnectAttemptTimeout(newGatt, deviceName)
+            } else {
                 isConnectingGatt = false
                 isGattHandshakeActive = false
                 connectingDeviceAddress = null
+                connectStartFailed = true
             }
+        }
+        if (connectStartFailed) {
+            handleUnexpectedDisconnectPolicy(8)
         }
     }
 
@@ -1897,6 +2178,7 @@ class UnidenR8BleManager(
         stopBleScanInternal(updateStandaloneIfIdle = false)
         targetDevice = null
         closeGattOnly()
+        syncOpportunisticBackgroundScan(reason = "uniden_gatt_handoff")
     }
 
     @SuppressLint("MissingPermission")
@@ -1950,6 +2232,12 @@ class UnidenR8BleManager(
         RadarAppState.updateDetectorSessionMode(DetectorSessionMode.STANDALONE_GPS)
         RadarAppState.updateUnidenConnectionState(UnidenConnectionState.Disconnected)
         RadarAppState.appendLog("R8 BLE", "Disconnected from radar detector")
+        if (clearAdapterListenersOnTeardown) {
+            bleBackgroundScanController.unregister(reason = "service_teardown")
+            unregisterBluetoothStateReceiver()
+        } else {
+            syncOpportunisticBackgroundScan(reason = "manual_disconnect")
+        }
         BlePacketLogger.flushToDiskNow()
     }
 
@@ -2333,7 +2621,36 @@ class UnidenR8BleManager(
     }
 
     @SuppressLint("MissingPermission")
+    private fun armConnectAttemptTimeout(expectedGatt: BluetoothGatt, deviceName: String) {
+        connectAttemptTimeoutJob?.cancel()
+        connectAttemptTimeoutJob = scope.launch {
+            delay(GATT_CONNECT_ATTEMPT_TIMEOUT_MS)
+            val timedOut = synchronized(gattLifecycleLock) {
+                gatt === expectedGatt &&
+                    !isGattReady &&
+                    (isConnectingGatt || isGattHandshakeActive)
+            }
+            if (!timedOut || manualDisconnect) return@launch
+            BlePacketLogger.logDiagnosticEvent(
+                eventType = "GATT_CONNECT_TIMEOUT",
+                detail = "timeoutMs=$GATT_CONNECT_ATTEMPT_TIMEOUT_MS, device=${deviceName.take(24)}, target=${BleAutoConnectPolicy.redactBluetoothAddress(expectedGatt.device?.address)}",
+                characteristicLabel = "RECON",
+                flushImmediately = true
+            )
+            val effectiveWasConnected = resolveEffectiveWasConnected()
+            closeGattOnly()
+            unidenAdapter.onGattDisconnected(unexpected = effectiveWasConnected && !manualDisconnect)
+            onAlertReceived(null)
+            handleUnexpectedDisconnectPolicy(8)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
     private fun closeGattOnly() {
+        connectAttemptTimeoutJob?.cancel()
+        connectAttemptTimeoutJob = null
+        stableConnectionResetJob?.cancel()
+        stableConnectionResetJob = null
         txTimeoutJob?.cancel()
         txTimeoutJob = null
         txStaggerJob?.cancel()
@@ -2433,24 +2750,61 @@ class UnidenR8BleManager(
 
     internal fun isReconnectScheduledForTest(): Boolean = reconnectJob?.isActive == true
 
+    @SuppressLint("MissingPermission")
+    private fun isTargetStillKnownOrPreferred(device: BluetoothDevice): Boolean {
+        val selectedAdapterType = currentSelectedAdapterType()
+        if (selectedAdapterType == AdapterType.V1_GEN2) return false
+        val preferred = resolveEffectivePreferredAddress("", selectedAdapterType)
+        if (preferred.isNotBlank()) {
+            return device.address.equals(preferred, ignoreCase = true)
+        }
+        // A detector that was actually linked earlier in this driving session is itself a
+        // legitimate known target even when the peripheral uses non-bonded Just-Works BLE.
+        if (wasDetectorConnectedThisSession && targetDevice?.address.equals(device.address, ignoreCase = true)) {
+            return true
+        }
+        val bondedMatch = runCatching { bluetoothAdapter?.bondedDevices.orEmpty() }
+            .getOrElse { emptySet() }
+            .firstOrNull { it.address.equals(device.address, ignoreCase = true) }
+        if (bondedMatch != null) {
+            return matchesBondedOrConnectedFallback(bondedMatch, selectedAdapterType)
+        }
+        val lastPairedMac = RadarAppState.settings.value.preferredR8Address
+            .ifBlank { DetectorAdapterPrefs.getLastPairedBleMac(context) }
+        return lastPairedMac.isNotBlank() && device.address.equals(lastPairedMac, ignoreCase = true)
+    }
+
     private fun scheduleReconnect() {
         val device = targetDevice ?: return
         if (manualDisconnect || !wasDetectorConnectedThisSession) return
         if (currentSelectedAdapterType() == AdapterType.V1_GEN2) return
+        if (!hasBluetoothPermissions()) return
+        if (!isTargetStillKnownOrPreferred(device)) {
+            BlePacketLogger.logDiagnosticEvent(
+                eventType = "RECONNECT_SUPPRESSED",
+                detail = "reason=target_no_longer_preferred_or_known, target=${BleAutoConnectPolicy.redactBluetoothAddress(device.address)}",
+                characteristicLabel = "RECON",
+                flushImmediately = true
+            )
+            syncOpportunisticBackgroundScan(reason = "target_not_preferred")
+            return
+        }
         val adapter = bluetoothAdapter
         if (adapter == null || !adapter.isEnabled) {
             RadarAppState.updateUnidenConnectionState(
                 UnidenConnectionState.Error("Detector Disconnected — enable Bluetooth to reconnect detector.")
             )
+            syncOpportunisticBackgroundScan(reason = "reconnect_wait_bluetooth")
             return
         }
-        val delayMs = computeReconnectDelayMs(reconnectAttempt)
+        val delayMs = computeReconnectDelayMs(reconnectAttempt, stableTargetKey = device.address)
         val attemptNumber = reconnectAttempt + 1
-        reconnectAttempt = (reconnectAttempt + 1).coerceAtMost(4)
+        reconnectAttempt = (reconnectAttempt + 1).coerceAtMost(8)
         val rssiStr = lastRssiDbm?.let { "${it}dBm" } ?: "N/A"
+        val redactedTarget = BleAutoConnectPolicy.redactBluetoothAddress(device.address)
         BlePacketLogger.logDiagnosticEvent(
             eventType = "RECONNECT_SCHEDULED",
-            detail = "attempt=$attemptNumber, backoffDelayMs=$delayMs, isInteractive=${isScreenInteractive()}, rssi=$rssiStr, target=${device.address}",
+            detail = "attempt=$attemptNumber, backoffDelayMs=$delayMs, isInteractive=${isScreenInteractive()}, rssi=$rssiStr, target=$redactedTarget",
             characteristicLabel = "RECON",
             flushImmediately = true
         )
@@ -2460,17 +2814,19 @@ class UnidenR8BleManager(
             if (!manualDisconnect &&
                 wasDetectorConnectedThisSession &&
                 currentSelectedAdapterType() != AdapterType.V1_GEN2 &&
-                bluetoothAdapter?.isEnabled == true
+                bluetoothAdapter?.isEnabled == true &&
+                isTargetStillKnownOrPreferred(device)
             ) {
                 BlePacketLogger.logDiagnosticEvent(
                     eventType = "RECONNECT_ATTEMPT",
-                    detail = "attempt=$attemptNumber, backoffDelayMs=$delayMs, isInteractive=${isScreenInteractive()}, target=${device.address}",
+                    detail = "attempt=$attemptNumber, backoffDelayMs=$delayMs, isInteractive=${isScreenInteractive()}, target=$redactedTarget",
                     characteristicLabel = "RECON",
                     flushImmediately = true
                 )
                 connectDeviceInternal(device, resetBackoff = false)
             }
         }
+        syncOpportunisticBackgroundScan(reason = "reconnect_backoff")
     }
 
     @SuppressLint("MissingPermission")
@@ -2500,6 +2856,7 @@ class UnidenR8BleManager(
             return
         }
 
+        var connectStartFailed = false
         synchronized(gattLifecycleLock) {
             if (gatt != null &&
                 (isConnectingGatt || isGattHandshakeActive || isGattReady) &&
@@ -2520,12 +2877,31 @@ class UnidenR8BleManager(
             connectingDeviceAddress = device.address
             RadarAppState.updateUnidenConnectionState(UnidenConnectionState.Connecting(deviceName))
             RadarAppState.appendLog("R8 BLE", "Reconnecting GATT to $deviceName (${device.address})")
-            gatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
-            if (gatt == null) {
+            val newGatt = runCatching {
+                device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+            }.onFailure { err ->
+                BlePacketLogger.logDiagnosticEvent(
+                    eventType = "GATT_CONNECT_START_FAILED",
+                    detail = "error=${err.javaClass.simpleName}, target=${BleAutoConnectPolicy.redactBluetoothAddress(device.address)}",
+                    characteristicLabel = "RECON",
+                    flushImmediately = true
+                )
+            }.getOrNull()
+            gatt = newGatt
+            if (newGatt != null) {
+                armConnectAttemptTimeout(newGatt, deviceName)
+            } else {
                 isConnectingGatt = false
                 isGattHandshakeActive = false
                 connectingDeviceAddress = null
+                connectStartFailed = true
             }
+        }
+        if (connectStartFailed) {
+            RadarAppState.updateUnidenConnectionState(
+                UnidenConnectionState.Error("Detector reconnect failed to start. Retrying with backoff...")
+            )
+            scheduleReconnect()
         }
     }
 
@@ -2564,7 +2940,21 @@ class UnidenR8BleManager(
                 flushImmediately = newState == BluetoothProfile.STATE_DISCONNECTED || status != BluetoothGatt.GATT_SUCCESS
             )
             if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
-                reconnectAttempt = 0
+                stableConnectionResetJob?.cancel()
+                stableConnectionResetJob = scope.launch {
+                    delay(BleAutoConnectPolicy.STABLE_CONNECTION_RESET_MS)
+                    val stableNow = gatt === g &&
+                        !manualDisconnect &&
+                        (isGattReady || RadarAppState.unidenConnectionState.value is UnidenConnectionState.Connected)
+                    if (stableNow) {
+                        reconnectAttempt = 0
+                        BlePacketLogger.logDiagnosticEvent(
+                            eventType = "RECONNECT_BACKOFF_RESET",
+                            detail = "stableMs=${BleAutoConnectPolicy.STABLE_CONNECTION_RESET_MS}, target=${BleAutoConnectPolicy.redactBluetoothAddress(address)}",
+                            characteristicLabel = "RECON"
+                        )
+                    }
+                }
                 lastDisconnectReason = "none"
                 disconnectEventLoggedForSession = false
                 if (isGattReady) {
@@ -2576,6 +2966,10 @@ class UnidenR8BleManager(
                 runCatching { g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH) }
                 g.discoverServices()
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                connectAttemptTimeoutJob?.cancel()
+                connectAttemptTimeoutJob = null
+                stableConnectionResetJob?.cancel()
+                stableConnectionResetJob = null
                 isConnectingGatt = false
                 isGattHandshakeActive = false
                 connectingDeviceAddress = null
@@ -2849,6 +3243,7 @@ class UnidenR8BleManager(
                     isMuted = RadarAppState.r8Muted.value
                 )
             )
+            syncOpportunisticBackgroundScan(reason = "detector_connected")
             RadarAppState.appendLog(
                 "R8 BLE",
                 "Linked $deviceName (${unidenAdapter.capabilities.modelName}) via ${resolved.profileLabel} (cmd=${foundCmd != null}, notify=${foundNotify != null})"
@@ -3260,6 +3655,8 @@ class UnidenR8BleManager(
         if (!cccdCompleted || !mtuCompleted || isGattReady) return
         isGattHandshakeActive = false
         isGattReady = true
+        connectAttemptTimeoutJob?.cancel()
+        connectAttemptTimeoutJob = null
         val pendingCount = synchronized(pendingTxQueue) { pendingTxQueue.size }
         RadarAppState.appendLog(
             "R8 BLE",
