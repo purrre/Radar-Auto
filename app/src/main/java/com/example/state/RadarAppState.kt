@@ -571,6 +571,7 @@ object RadarAppState {
     private val _routingFallbackNotice = MutableStateFlow(RoutingFallbackNotice.INACTIVE)
     val routingFallbackNotice: StateFlow<RoutingFallbackNotice> = _routingFallbackNotice.asStateFlow()
 
+    private val carConnectionOwnership = CarConnectionOwnership()
     private val _carSessionActive = MutableStateFlow(false)
     val carSessionActive: StateFlow<Boolean> = _carSessionActive.asStateFlow()
 
@@ -1026,6 +1027,7 @@ object RadarAppState {
     private val _breadcrumbSegmentCount = MutableStateFlow(0)
     val breadcrumbSegmentCount: StateFlow<Int> = _breadcrumbSegmentCount.asStateFlow()
 
+    private val freeDriveLocationLock = Any()
     private val _freeDriveLocationInfo = MutableStateFlow(FreeDriveLocationInfo())
     val freeDriveLocationInfo: StateFlow<FreeDriveLocationInfo> = _freeDriveLocationInfo.asStateFlow()
 
@@ -4836,8 +4838,16 @@ object RadarAppState {
         }
     }
 
-    fun updateTelemetryGaugeState(state: TelemetryGaugeState) {
-        if (state.isAltitudeLocked && state.currentAltitudeMeters != null) {
+    /**
+     * Updates the shared telemetry gauge UI state. Canonical fused altitude is published only when
+     * the authoritative service/tracker path explicitly opts in; incidental phone UI calibration,
+     * bucket seeding, and reset writes must not be able to contradict cold-start suppression.
+     */
+    fun updateTelemetryGaugeState(
+        state: TelemetryGaugeState,
+        publishCanonicalAltitude: Boolean = false
+    ) {
+        if (publishCanonicalAltitude && state.isAltitudeLocked && state.currentAltitudeMeters != null) {
             updateCanonicalAltitudeMsl(state.currentAltitudeMeters)
         }
         if (_telemetryGaugeState.value == state) return
@@ -4852,19 +4862,21 @@ object RadarAppState {
     fun updateCanonicalAltitudeMsl(altitudeMeters: Double?) {
         val cleanMeters = altitudeMeters?.takeIf { it.isFinite() && it in -500.0..9_500.0 }
         val cleanFeet = cleanMeters?.let { kotlin.math.round(it * 3.2808399).toInt() }
-        if (_canonicalAltitudeMslMeters.value != cleanMeters) {
-            _canonicalAltitudeMslMeters.value = cleanMeters
-            _canonicalAltitudeMslMetersLiveData.setOrPost(cleanMeters)
-        }
-        if (_canonicalAltitudeMslFeet.value != cleanFeet) {
-            _canonicalAltitudeMslFeet.value = cleanFeet
-            _canonicalAltitudeMslFeetLiveData.setOrPost(cleanFeet)
+        synchronized(freeDriveLocationLock) {
+            if (_canonicalAltitudeMslMeters.value != cleanMeters) {
+                _canonicalAltitudeMslMeters.value = cleanMeters
+                _canonicalAltitudeMslMetersLiveData.setOrPost(cleanMeters)
+            }
+            if (_canonicalAltitudeMslFeet.value != cleanFeet) {
+                _canonicalAltitudeMslFeet.value = cleanFeet
+                _canonicalAltitudeMslFeetLiveData.setOrPost(cleanFeet)
+            }
             val currentFreeDrive = _freeDriveLocationInfo.value
             if (currentFreeDrive.altitudeFeet != cleanFeet) {
-                val synced = currentFreeDrive.copy(
-                    altitudeFeet = cleanFeet,
-                    updatedAtMs = System.currentTimeMillis()
-                )
+                // Altitude synchronization is not a new geocode/location observation. Preserve the
+                // existing observation timestamp so round-off-only canonical updates do not create
+                // timestamp-only StateFlow/LiveData emissions on phone and Android Auto.
+                val synced = currentFreeDrive.copy(altitudeFeet = cleanFeet)
                 _freeDriveLocationInfo.value = synced
                 _freeDriveLocationInfoLiveData.setOrPost(synced)
             }
@@ -5865,25 +5877,34 @@ object RadarAppState {
         }
     }
 
-    fun onCarConnected() {
+    fun onCarConnected(owner: CarConnectionOwner = CarConnectionOwner.ANDROID_AUTO_SESSION) {
+        val transition = carConnectionOwnership.connect(owner)
         _carSessionActive.value = true
         _carWasConnectedInSession.value = true
+        // Opening/creating an Auto screen is an explicit user-facing session event, so preserve
+        // the existing service-start semantics even when another owner already marked the car active.
         _shouldExitApp.value = false
         _userStoppedService.value = false
-        resetPassengerMotionLockState()
-        notifyTelemetryTripResumed()
+        if (transition.becameActive) {
+            resetPassengerMotionLockState()
+            notifyTelemetryTripResumed()
+        }
     }
 
-    fun onCarDisconnected() {
-        val wasActive = _carSessionActive.value
+    fun onCarDisconnected(owner: CarConnectionOwner = CarConnectionOwner.ANDROID_AUTO_SESSION) {
+        val transition = carConnectionOwnership.disconnect(owner)
+        if (!transition.becameInactive) {
+            return
+        }
         _carSessionActive.value = false
         markAaViewportDisconnected()
         resetPassengerMotionLockState()
-        if (wasActive) {
-            notifyTelemetryTripEnded(TelemetryTripEndReason.ANDROID_AUTO_DISCONNECT)
-        }
+        notifyTelemetryTripEnded(TelemetryTripEndReason.ANDROID_AUTO_DISCONNECT)
         evaluateDisconnectAndExit()
     }
+
+    internal fun carConnectionOwnersForTest(): Set<CarConnectionOwner> =
+        carConnectionOwnership.activeOwners()
 
     fun publishCompletedTripSummary(summary: TripSummary) {
         _completedTripSummary.value = summary
@@ -6069,6 +6090,7 @@ object RadarAppState {
 
     fun resetSessionLifecycleForTest() {
         hasExplicitActiveVehicleProfile = false
+        carConnectionOwnership.reset()
         _carSessionActive.value = false
         _carWasConnectedInSession.value = false
         synchronized(aaViewportDiagnosticsLock) {
@@ -6267,10 +6289,26 @@ object RadarAppState {
         dispatch(RadarCommand.ClearBreadcrumbs)
     }
 
+    internal fun hasSameFreeDriveLocationContent(
+        first: FreeDriveLocationInfo,
+        second: FreeDriveLocationInfo
+    ): Boolean {
+        return first.streetName == second.streetName &&
+            first.city == second.city &&
+            first.state == second.state &&
+            first.altitudeFeet == second.altitudeFeet
+    }
+
     fun updateFreeDriveLocationInfo(info: FreeDriveLocationInfo) {
-        if (_freeDriveLocationInfo.value == info) return
-        _freeDriveLocationInfo.value = info
-        _freeDriveLocationInfoLiveData.setOrPost(info)
+        synchronized(freeDriveLocationLock) {
+            val current = _freeDriveLocationInfo.value
+            // `updatedAtMs` is diagnostic metadata, not user-visible location content. Treating it
+            // as part of equality lets routine 1 Hz republications fan out timestamp-only emissions
+            // to both phone Compose and Android Auto LiveData observers even when nothing changed.
+            if (hasSameFreeDriveLocationContent(current, info)) return
+            _freeDriveLocationInfo.value = info
+            _freeDriveLocationInfoLiveData.setOrPost(info)
+        }
     }
 
     private fun publishMergedTrafficCameras() {

@@ -8,6 +8,7 @@ import android.hardware.SensorManager
 import android.hardware.display.DisplayManager
 import android.location.Location
 import android.os.Build
+import android.os.SystemClock
 import android.view.Display
 import android.view.Surface
 import com.example.state.ActiveTelemetryGauge
@@ -286,7 +287,7 @@ class TelemetryGaugeTracker(
     private var filteredUncalLongG: Double = 0.0
     private var filteredLatG: Double = 0.0
     private var filteredLongG: Double = 0.0
-    private var lastStatePublishMs: Long = 0L
+    private var lastStatePublishElapsedMs: Long = 0L
 
     // Complementary filter altimeter + cold-start (<15m) & garage-exit spike gate state
     private var isAltitudeLocked: Boolean = false
@@ -1056,6 +1057,7 @@ class TelemetryGaugeTracker(
         ayMps2: Double,
         azMps2: Double,
         nowMs: Long = System.currentTimeMillis(),
+        nowElapsedMs: Long = nowMs,
         displayRotation: Int = DISPLAY_ROTATION_AUTO,
         speedMph: Double? = null,
         isAaProjected: Boolean? = null,
@@ -1158,7 +1160,7 @@ class TelemetryGaugeTracker(
             bucketsDirty = true
         }
 
-        val shouldPublish = nowMs - lastStatePublishMs >= STATE_PUBLISH_INTERVAL_MS
+        val shouldPublish = nowElapsedMs - lastStatePublishElapsedMs >= STATE_PUBLISH_INTERVAL_MS
         val nextHealth = if (shouldPublish || state.linearAccelHealth == null) {
             buildLinearAccelHealthLocked(nowMs = nowMs)
         } else {
@@ -1176,7 +1178,7 @@ class TelemetryGaugeTracker(
         )
         state = next
         if (shouldPublish) {
-            lastStatePublishMs = nowMs
+            lastStatePublishElapsedMs = nowElapsedMs
             notifyListener(next)
         }
         return state
@@ -1190,7 +1192,8 @@ class TelemetryGaugeTracker(
     @Synchronized
     fun onBarometricPressureSample(
         pressureHpa: Float,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        nowElapsedMs: Long = nowMs
     ): TelemetryGaugeState {
         if (!state.slotMode.isEnabled) return state
         if (!pressureHpa.isFinite() || pressureHpa !in 300f..1100f) return state
@@ -1204,7 +1207,7 @@ class TelemetryGaugeTracker(
 
         val prevIsa = lastBaroIsaAltitudeMeters
         lastBaroIsaAltitudeMeters = isaAltMeters
-        lastBaroTimestampMs = nowMs
+        lastBaroTimestampMs = nowElapsedMs
 
         // First barometer sample after a pre-barometer parked-pin altitude seed latches the
         // pressure baseline cleanly to the seeded altitude without emitting a jump step.
@@ -1236,7 +1239,7 @@ class TelemetryGaugeTracker(
         val currentFused = fusedAltitudeMeters!!
         val nextFused = (currentFused + smoothedDelta).coerceIn(-500.0, 9_500.0)
         // Clamp impossible cumulative garage-exit / pressure-pulse jumps (> 12 m within <= 2 s)
-        if (exceedsShortWindowJumpClampLocked(nextFused, currentFused, nowMs)) {
+        if (exceedsShortWindowJumpClampLocked(nextFused, currentFused, nowElapsedMs)) {
             return state
         }
         fusedAltitudeMeters = nextFused
@@ -1244,7 +1247,8 @@ class TelemetryGaugeTracker(
         return commitFusedAltitudeMeters(
             altitudeMeters = nextFused,
             isBarometric = true,
-            nowMs = nowMs
+            nowMs = nowMs,
+            nowElapsedMs = nowElapsedMs
         )
     }
 
@@ -1264,7 +1268,8 @@ class TelemetryGaugeTracker(
     @Synchronized
     fun seedBarometerAltitudeFromParkedPin(
         altitudeMeters: Double,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        nowElapsedMs: Long = nowMs
     ): Boolean {
         if (!altitudeMeters.isFinite() ||
             altitudeMeters !in PARKED_PIN_ALTITUDE_MIN_METERS..PARKED_PIN_ALTITUDE_MAX_METERS
@@ -1279,7 +1284,7 @@ class TelemetryGaugeTracker(
 
         val hasFreshBaro = lastBaroIsaAltitudeMeters != null &&
             lastBaroTimestampMs > 0L &&
-            (nowMs - lastBaroTimestampMs) in 0L until BARO_FRESH_WINDOW_MS
+            (nowElapsedMs - lastBaroTimestampMs) in 0L until BARO_FRESH_WINDOW_MS
         if (hasFreshBaro) {
             pendingBaroSeedAnchor = false
         } else {
@@ -1295,13 +1300,14 @@ class TelemetryGaugeTracker(
         fusedAltitudeMeters = altitudeMeters
         climbAnchorAltitudeMeters = altitudeMeters
         altJumpWindowAnchorMeters = altitudeMeters
-        altJumpWindowAnchorMs = nowMs
-        lastAltCommitMs = nowMs
+        altJumpWindowAnchorMs = nowElapsedMs
+        lastAltCommitMs = nowElapsedMs
 
         commitFusedAltitudeMeters(
             altitudeMeters = altitudeMeters,
             isBarometric = hasFreshBaro || hasBarometerHardware,
             nowMs = nowMs,
+            nowElapsedMs = nowElapsedMs,
             forcePlot = true
         )
         return true
@@ -1316,6 +1322,7 @@ class TelemetryGaugeTracker(
     fun onGpsLocationFix(
         location: Location,
         nowMs: Long = System.currentTimeMillis(),
+        nowElapsedMs: Long = nowMs,
         speedMph: Double? = if (location.hasSpeed()) location.speed * 2.23693629 else null
     ): TelemetryGaugeState {
         val mslMeters = MslAltitudeConverter.toMslAltitudeMeters(location)
@@ -1325,6 +1332,7 @@ class TelemetryGaugeTracker(
             hasAccuracy = location.hasAccuracy(),
             accuracyMeters = if (location.hasAccuracy()) location.accuracy else Float.MAX_VALUE,
             nowMs = nowMs,
+            nowElapsedMs = nowElapsedMs,
             speedMph = speedMph
         )
     }
@@ -1343,6 +1351,7 @@ class TelemetryGaugeTracker(
         hasAccuracy: Boolean,
         accuracyMeters: Float,
         nowMs: Long = System.currentTimeMillis(),
+        nowElapsedMs: Long = nowMs,
         speedMph: Double? = null
     ): TelemetryGaugeState {
         if (!hasAltitude || !altitudeMeters.isFinite() || altitudeMeters !in -500.0..9_500.0) {
@@ -1368,13 +1377,13 @@ class TelemetryGaugeTracker(
                     return state
                 }
                 val prevNeg = pendingColdStartNegAltMeters
-                val prevNegAgeMs = nowMs - pendingColdStartNegAltTimeMs
+                val prevNegAgeMs = nowElapsedMs - pendingColdStartNegAltTimeMs
                 if (prevNeg == null ||
                     prevNegAgeMs !in 200L..12_000L ||
                     abs(altitudeMeters - prevNeg) > NEGATIVE_COLD_START_CONFIRM_TOLERANCE_METERS
                 ) {
                     pendingColdStartNegAltMeters = altitudeMeters
-                    pendingColdStartNegAltTimeMs = nowMs
+                    pendingColdStartNegAltTimeMs = nowElapsedMs
                     return state
                 }
             }
@@ -1385,16 +1394,17 @@ class TelemetryGaugeTracker(
             fusedAltitudeMeters = altitudeMeters
             climbAnchorAltitudeMeters = altitudeMeters
             lastValidatedGpsAltMeters = altitudeMeters
-            lastValidatedGpsTimestampMs = nowMs
+            lastValidatedGpsTimestampMs = nowElapsedMs
             altJumpWindowAnchorMeters = altitudeMeters
-            altJumpWindowAnchorMs = nowMs
-            lastAltCommitMs = nowMs
+            altJumpWindowAnchorMs = nowElapsedMs
+            lastAltCommitMs = nowElapsedMs
             pendingSpikeCandidateMeters = null
             pendingSpikeCandidateTimeMs = 0L
             return commitFusedAltitudeMeters(
                 altitudeMeters = altitudeMeters,
-                isBarometric = hasBarometerHardware && (nowMs - lastBaroTimestampMs) < BARO_FRESH_WINDOW_MS,
+                isBarometric = hasBarometerHardware && (nowElapsedMs - lastBaroTimestampMs) in 0L until BARO_FRESH_WINDOW_MS,
                 nowMs = nowMs,
+                nowElapsedMs = nowElapsedMs,
                 forcePlot = true
             )
         }
@@ -1412,6 +1422,7 @@ class TelemetryGaugeTracker(
         return ingestValidatedReferenceAltitude(
             referenceAltMeters = altitudeMeters,
             nowMs = nowMs,
+            nowElapsedMs = nowElapsedMs,
             horizontalAccuracyMeters = horizontalAccuracy,
             speedMph = speedMph
         )
@@ -1424,13 +1435,15 @@ class TelemetryGaugeTracker(
     @Synchronized
     fun onGpsAltitudeSample(
         altitudeMeters: Double,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        nowElapsedMs: Long = nowMs
     ): TelemetryGaugeState = onGpsAltitudeFix(
         hasAltitude = true,
         altitudeMeters = altitudeMeters,
         hasAccuracy = true,
         accuracyMeters = 5.0f,
-        nowMs = nowMs
+        nowMs = nowMs,
+        nowElapsedMs = nowElapsedMs
     )
 
     /**
@@ -1440,7 +1453,8 @@ class TelemetryGaugeTracker(
     @Synchronized
     fun onDetectorAltitudeSample(
         altitudeMeters: Double,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        nowElapsedMs: Long = nowMs
     ): TelemetryGaugeState {
         if (!altitudeMeters.isFinite() || altitudeMeters !in -500.0..9_500.0) return state
         if (!isAltitudeLocked) {
@@ -1451,25 +1465,30 @@ class TelemetryGaugeTracker(
             fusedAltitudeMeters = altitudeMeters
             climbAnchorAltitudeMeters = altitudeMeters
             lastValidatedGpsAltMeters = altitudeMeters
-            lastValidatedGpsTimestampMs = nowMs
+            lastValidatedGpsTimestampMs = nowElapsedMs
             return commitFusedAltitudeMeters(
                 altitudeMeters = altitudeMeters,
-                isBarometric = hasBarometerHardware && (nowMs - lastBaroTimestampMs) < BARO_FRESH_WINDOW_MS,
+                isBarometric = hasBarometerHardware && (nowElapsedMs - lastBaroTimestampMs) in 0L until BARO_FRESH_WINDOW_MS,
                 nowMs = nowMs,
+                nowElapsedMs = nowElapsedMs,
                 forcePlot = true
             )
         }
-        return ingestValidatedReferenceAltitude(referenceAltMeters = altitudeMeters, nowMs = nowMs)
+        return ingestValidatedReferenceAltitude(
+            referenceAltMeters = altitudeMeters,
+            nowMs = nowMs,
+            nowElapsedMs = nowElapsedMs
+        )
     }
 
     private fun exceedsShortWindowJumpClampLocked(
         candidateAltitudeMeters: Double,
         previousAltitudeMeters: Double?,
-        nowMs: Long
+        nowElapsedMs: Long
     ): Boolean {
         if (previousAltitudeMeters != null &&
             lastAltCommitMs > 0L &&
-            (nowMs - lastAltCommitMs) in 0L..GARAGE_EXIT_WINDOW_MS &&
+            (nowElapsedMs - lastAltCommitMs) in 0L..GARAGE_EXIT_WINDOW_MS &&
             abs(candidateAltitudeMeters - previousAltitudeMeters) > GARAGE_EXIT_MAX_JUMP_METERS
         ) {
             return true
@@ -1477,7 +1496,7 @@ class TelemetryGaugeTracker(
         val anchor = altJumpWindowAnchorMeters
         if (anchor != null &&
             altJumpWindowAnchorMs > 0L &&
-            (nowMs - altJumpWindowAnchorMs) in 0L..GARAGE_EXIT_WINDOW_MS &&
+            (nowElapsedMs - altJumpWindowAnchorMs) in 0L..GARAGE_EXIT_WINDOW_MS &&
             abs(candidateAltitudeMeters - anchor) > GARAGE_EXIT_MAX_JUMP_METERS
         ) {
             return true
@@ -1496,6 +1515,7 @@ class TelemetryGaugeTracker(
     private fun ingestValidatedReferenceAltitude(
         referenceAltMeters: Double,
         nowMs: Long,
+        nowElapsedMs: Long,
         horizontalAccuracyMeters: Float? = null,
         speedMph: Double? = null
     ): TelemetryGaugeState {
@@ -1519,8 +1539,8 @@ class TelemetryGaugeTracker(
 
         val prevRef = lastValidatedGpsAltMeters
         val prevTime = lastValidatedGpsTimestampMs
-        val refDeltaMs = if (prevTime > 0L) (nowMs - prevTime).coerceAtLeast(0L) else Long.MAX_VALUE
-        val commitDeltaMs = if (lastAltCommitMs > 0L) (nowMs - lastAltCommitMs).coerceAtLeast(0L) else Long.MAX_VALUE
+        val refDeltaMs = if (prevTime > 0L) (nowElapsedMs - prevTime).coerceAtLeast(0L) else Long.MAX_VALUE
+        val commitDeltaMs = if (lastAltCommitMs > 0L) (nowElapsedMs - lastAltCommitMs).coerceAtLeast(0L) else Long.MAX_VALUE
 
         // Hard garage-exit re-acquisition clamp: reject > 12 m GNSS jumps arriving within <= 2 s
         if (curFused != null &&
@@ -1528,12 +1548,12 @@ class TelemetryGaugeTracker(
             abs(referenceAltMeters - curFused) > GARAGE_EXIT_MAX_JUMP_METERS
         ) {
             pendingSpikeCandidateMeters = referenceAltMeters
-            pendingSpikeCandidateTimeMs = nowMs
+            pendingSpikeCandidateTimeMs = nowElapsedMs
             return state
         }
 
         if (prevRef != null && prevTime > 0L) {
-            val dtSec = ((nowMs - prevTime).coerceAtLeast(100L)) / 1000.0
+            val dtSec = ((nowElapsedMs - prevTime).coerceAtLeast(100L)) / 1000.0
             val jump = abs(referenceAltMeters - prevRef)
             val maxAllowedJump = when {
                 refDeltaMs <= GARAGE_EXIT_WINDOW_MS -> GARAGE_EXIT_MAX_JUMP_METERS
@@ -1546,7 +1566,7 @@ class TelemetryGaugeTracker(
             if (jump > maxAllowedJump) {
                 // Single-sample spike gate: require a confirming second sample within 15m AFTER > 2s
                 val pending = pendingSpikeCandidateMeters
-                val pendingAgeMs = nowMs - pendingSpikeCandidateTimeMs
+                val pendingAgeMs = nowElapsedMs - pendingSpikeCandidateTimeMs
                 if (refDeltaMs > GARAGE_EXIT_WINDOW_MS &&
                     pending != null &&
                     pendingAgeMs in (GARAGE_EXIT_WINDOW_MS + 1L)..12_000L &&
@@ -1557,7 +1577,7 @@ class TelemetryGaugeTracker(
                     pendingSpikeCandidateTimeMs = 0L
                 } else {
                     pendingSpikeCandidateMeters = referenceAltMeters
-                    pendingSpikeCandidateTimeMs = nowMs
+                    pendingSpikeCandidateTimeMs = nowElapsedMs
                     return state
                 }
             } else {
@@ -1567,11 +1587,11 @@ class TelemetryGaugeTracker(
         }
 
         lastValidatedGpsAltMeters = referenceAltMeters
-        lastValidatedGpsTimestampMs = nowMs
+        lastValidatedGpsTimestampMs = nowElapsedMs
 
         val baroActive = hasBarometerHardware &&
             lastBaroIsaAltitudeMeters != null &&
-            (nowMs - lastBaroTimestampMs) < BARO_FRESH_WINDOW_MS
+            (nowElapsedMs - lastBaroTimestampMs) in 0L until BARO_FRESH_WINDOW_MS
 
         val gpsAnchorAlpha = if (applyUrbanCanyonDamping) {
             DAMPED_COMPLEMENTARY_GPS_ANCHOR_ALPHA
@@ -1596,7 +1616,7 @@ class TelemetryGaugeTracker(
         }
 
         // Preserve settled barometer/fused altitude if fusion would jump > 12 m within <= 2 s
-        if (curFused != null && exceedsShortWindowJumpClampLocked(rawNextFused, curFused, nowMs)) {
+        if (curFused != null && exceedsShortWindowJumpClampLocked(rawNextFused, curFused, nowElapsedMs)) {
             return state
         }
         fusedAltitudeMeters = rawNextFused
@@ -1604,7 +1624,8 @@ class TelemetryGaugeTracker(
         return commitFusedAltitudeMeters(
             altitudeMeters = rawNextFused,
             isBarometric = baroActive,
-            nowMs = nowMs
+            nowMs = nowMs,
+            nowElapsedMs = nowElapsedMs
         )
     }
 
@@ -1612,11 +1633,12 @@ class TelemetryGaugeTracker(
         altitudeMeters: Double,
         isBarometric: Boolean,
         nowMs: Long,
+        nowElapsedMs: Long = nowMs,
         forcePlot: Boolean = false
     ): TelemetryGaugeState {
         val prevAlt = state.currentAltitudeMeters
         if (prevAlt != null && state.isAltitudeLocked &&
-            exceedsShortWindowJumpClampLocked(altitudeMeters, prevAlt, nowMs)
+            exceedsShortWindowJumpClampLocked(altitudeMeters, prevAlt, nowElapsedMs)
         ) {
             fusedAltitudeMeters = prevAlt
             return state
@@ -1639,12 +1661,12 @@ class TelemetryGaugeTracker(
 
         if (altJumpWindowAnchorMeters == null ||
             altJumpWindowAnchorMs == 0L ||
-            (nowMs - altJumpWindowAnchorMs) > GARAGE_EXIT_WINDOW_MS
+            (nowElapsedMs - altJumpWindowAnchorMs) > GARAGE_EXIT_WINDOW_MS
         ) {
             altJumpWindowAnchorMeters = altitudeMeters
-            altJumpWindowAnchorMs = nowMs
+            altJumpWindowAnchorMs = nowElapsedMs
         }
-        lastAltCommitMs = nowMs
+        lastAltCommitMs = nowElapsedMs
 
         val isEphemeralSim = com.example.state.RadarAppState.isSimulationLoopActive.value ||
             SelfModeDriveReplayEngine.isSyntheticReplayActive()
@@ -1695,8 +1717,8 @@ class TelemetryGaugeTracker(
             trip2Bucket = nextTrip2
         )
         state = next
-        if (forcePlot || nowMs - lastStatePublishMs >= STATE_PUBLISH_INTERVAL_MS || prevAlt == null) {
-            lastStatePublishMs = nowMs
+        if (forcePlot || nowElapsedMs - lastStatePublishElapsedMs >= STATE_PUBLISH_INTERVAL_MS || prevAlt == null) {
+            lastStatePublishElapsedMs = nowElapsedMs
             notifyListener(next)
         }
         return state
@@ -1855,6 +1877,7 @@ class TelemetryGaugeTracker(
             return
         }
         val nowMs = System.currentTimeMillis()
+        val nowElapsedMs = SystemClock.elapsedRealtime()
         when (event.sensor.type) {
             Sensor.TYPE_GRAVITY -> {
                 if (event.values.size >= 3) {
@@ -1881,7 +1904,8 @@ class TelemetryGaugeTracker(
                         axMps2 = if (hasGravityFix && mag in 8.8..10.8) ax - gravX else ax,
                         ayMps2 = if (hasGravityFix && mag in 8.8..10.8) ay - gravY else ay,
                         azMps2 = if (hasGravityFix && mag in 8.8..10.8) az - gravZ else az,
-                        nowMs = nowMs
+                        nowMs = nowMs,
+                        nowElapsedMs = nowElapsedMs
                     )
                 }
             }
@@ -1903,7 +1927,8 @@ class TelemetryGaugeTracker(
                             axMps2 = ax - gravX,
                             ayMps2 = ay - gravY,
                             azMps2 = az - gravZ,
-                            nowMs = nowMs
+                            nowMs = nowMs,
+                            nowElapsedMs = nowElapsedMs
                         )
                     }
                 }
@@ -1912,7 +1937,8 @@ class TelemetryGaugeTracker(
                 if (event.values.isNotEmpty()) {
                     onBarometricPressureSample(
                         pressureHpa = event.values[0],
-                        nowMs = nowMs
+                        nowMs = nowMs,
+                        nowElapsedMs = nowElapsedMs
                     )
                 }
             }
