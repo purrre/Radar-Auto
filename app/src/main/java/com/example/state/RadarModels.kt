@@ -801,6 +801,55 @@ enum class MapViewTheme(
     }
 }
 
+/**
+ * App-wide visual system applied consistently across the phone UI, custom map
+ * overlays, cockpit surfaces, and Android Auto projection. `OG` preserves the
+ * original RadarHUD look and remains the only mode where community cockpit
+ * recolor packs are visually active.
+ */
+enum class FullUiTheme(
+    val label: String,
+    val shortLabel: String,
+    val description: String
+) {
+    OG(
+        label = "OG RadarHUD",
+        shortLabel = "OG",
+        description = "The original tactical RadarHUD cockpit and cyan route treatment."
+    ),
+    WAZE_STYLE(
+        label = "Waze Style",
+        shortLabel = "Waze",
+        description = "Dark charcoal cartography, cyan route ribbon, rounded cards, and playful badges."
+    ),
+    GOOGLE_MAPS_STYLE(
+        label = "Google Maps Style",
+        shortLabel = "Google",
+        description = "Crisp high-contrast surfaces, pill controls, and a bold royal-blue route."
+    ),
+    APPLE_MAPS_STYLE(
+        label = "Apple Maps Style",
+        shortLabel = "Apple",
+        description = "Muted modern cartography with frosted surfaces and refined blue guidance."
+    ),
+    SIGNATURE(
+        label = "Signature",
+        shortLabel = "Signature",
+        description = "RadarHUD's flagship aurora cockpit with deep-space panels and violet guidance."
+    );
+
+    fun next(): FullUiTheme {
+        val values = entries
+        return values[(ordinal + 1) % values.size]
+    }
+
+    companion object {
+        @JvmStatic
+        fun fromStorageName(name: String?): FullUiTheme =
+            entries.firstOrNull { it.name == name } ?: OG
+    }
+}
+
 enum class MachEHeadlightMode(
     val label: String,
     val shortLabel: String
@@ -1062,7 +1111,8 @@ data class RadarHudSettings(
     val twistyWindingness: TwistyLevel = TwistyLevel.NORMAL,
     val twistyHilliness: TwistyLevel = TwistyLevel.NORMAL,
     val twistyMaxDetourCap: TwistyDetourCap = TwistyDetourCap.BALANCED,
-    val mapTileCacheMaxMb: Int = DEFAULT_MAP_TILE_CACHE_MAX_MB
+    val mapTileCacheMaxMb: Int = DEFAULT_MAP_TILE_CACHE_MAX_MB,
+    val fullUiTheme: FullUiTheme = FullUiTheme.OG
 ) {
     val clampedMapTileCacheMaxMb: Int
         get() = sanitizeMapTileCacheMaxMb(mapTileCacheMaxMb)

@@ -1,6 +1,7 @@
 package com.example.theme
 
 import com.example.state.DriverMode
+import com.example.state.FullUiTheme
 import com.example.state.RadarAppState
 
 /**
@@ -25,40 +26,55 @@ data class ResolvedRuntimeTheme(
     val themeAudioCuesEnabled: Boolean,
     val themeCarAvatarEnabled: Boolean = true,
     val themeVoicePromptsEnabled: Boolean = true,
-    val pitWallPreferences: PitWallPreferences = PitWallPreferences()
+    val pitWallPreferences: PitWallPreferences = PitWallPreferences(),
+    val fullUiTheme: FullUiTheme = FullUiTheme.OG
 ) {
+    val isFullUiThemeActive: Boolean
+        get() = !isBanditOverride && fullUiTheme != FullUiTheme.OG
+
+    private val fullUiTokens: FullUiThemeTokens?
+        get() = if (isFullUiThemeActive) FullUiThemeCatalog.runtimeTokens(fullUiTheme) else null
+
     val backgroundArgb: Int
-        get() = ThemeColorUtils.parseArgb(spec.ui.backgroundColor, DEFAULT_BG_ARGB)
+        get() = fullUiTokens?.canvasArgb
+            ?: ThemeColorUtils.parseArgb(spec.ui.backgroundColor, DEFAULT_BG_ARGB)
 
     val cardSurfaceArgb: Int
-        get() = ThemeColorUtils.parseArgb(spec.ui.cardSurfaceColor, DEFAULT_CARD_ARGB)
+        get() = fullUiTokens?.cardArgb
+            ?: ThemeColorUtils.parseArgb(spec.ui.cardSurfaceColor, DEFAULT_CARD_ARGB)
 
     val borderArgb: Int
-        get() = ThemeColorUtils.parseArgb(spec.ui.borderColor, DEFAULT_BORDER_ARGB)
+        get() = fullUiTokens?.outlineArgb
+            ?: ThemeColorUtils.parseArgb(spec.ui.borderColor, DEFAULT_BORDER_ARGB)
 
     val headerAccentArgb: Int
-        get() = ThemeColorUtils.parseArgb(spec.ui.headerAccentColor, DEFAULT_ACCENT_ARGB)
+        get() = fullUiTokens?.accentArgb
+            ?: ThemeColorUtils.parseArgb(spec.ui.headerAccentColor, DEFAULT_ACCENT_ARGB)
 
     val routeColorArgb: Int
-        get() = spec.ui.routeColorPreset.argb
+        get() = fullUiTokens?.routePrimaryArgb ?: spec.ui.routeColorPreset.argb
 
     val gForceTrailArgb: Int
-        get() = ThemeColorUtils.parseArgb(spec.ui.gauges.gForceTrailColor, DEFAULT_ACCENT_ARGB)
+        get() = fullUiTokens?.accentArgb
+            ?: ThemeColorUtils.parseArgb(spec.ui.gauges.gForceTrailColor, DEFAULT_ACCENT_ARGB)
 
     val altimeterLineArgb: Int
-        get() = ThemeColorUtils.parseArgb(spec.ui.gauges.altimeterLineColor, DEFAULT_ACCENT_ARGB)
+        get() = fullUiTokens?.accentArgb
+            ?: ThemeColorUtils.parseArgb(spec.ui.gauges.altimeterLineColor, DEFAULT_ACCENT_ARGB)
 
     val altimeterFillArgb: Int
-        get() = ThemeColorUtils.parseArgb(spec.ui.gauges.altimeterFillColor, DEFAULT_ALTIMETER_FILL_ARGB)
+        get() = fullUiTokens?.let { FullUiThemeCatalog.withAlpha(it.accentArgb, 0x33) }
+            ?: ThemeColorUtils.parseArgb(spec.ui.gauges.altimeterFillColor, DEFAULT_ALTIMETER_FILL_ARGB)
 
     val alertFlashArgb: Int
-        get() = ThemeColorUtils.parseArgb(spec.vehicle.alertFlashColor, DEFAULT_ACCENT_ARGB)
+        get() = fullUiTokens?.accentArgb
+            ?: ThemeColorUtils.parseArgb(spec.vehicle.alertFlashColor, DEFAULT_ACCENT_ARGB)
 
     val borderWidthDp: Float
-        get() = spec.ui.borderWidthDp
+        get() = fullUiTokens?.cardBorderWidthDp ?: spec.ui.borderWidthDp
 
     val cornerRadiusDp: Int
-        get() = spec.ui.cornerRadiusDp
+        get() = fullUiTokens?.cardCornerRadiusDp ?: spec.ui.cornerRadiusDp
 
     val sessionCardTitle: String
         get() = spec.labels.sessionCardTitle
@@ -109,6 +125,10 @@ data class ResolvedRuntimeTheme(
             append(if (themeCarAvatarEnabled) '1' else '0')
             append(':')
             append(if (themeVoicePromptsEnabled) '1' else '0')
+            if (fullUiTheme != FullUiTheme.OG) {
+                append(':')
+                append(fullUiTheme.name)
+            }
             if (!isBanditOverride && isCustomOrNonDefaultActive && spec.id == CockpitThemeSpec.PIT_WALL_THEME_ID) {
                 append(':')
                 append(pitWallPreferences.renderSignature)
@@ -155,7 +175,8 @@ object RuntimeThemeResolver {
         driverMode: DriverMode = RadarAppState.driverMode.value,
         banditModeEnabled: Boolean = RadarAppState.banditModeEnabled.value,
         themeState: CockpitThemeState = RadarAppState.cockpitThemeState.value,
-        pitWallPreferences: PitWallPreferences = RadarAppState.pitWallPreferences.value
+        pitWallPreferences: PitWallPreferences = RadarAppState.pitWallPreferences.value,
+        fullUiTheme: FullUiTheme = RadarAppState.settings.value.fullUiTheme
     ): ResolvedRuntimeTheme {
         val normalizedPitWall = pitWallPreferences.normalized()
         if (banditModeEnabled) {
@@ -168,25 +189,32 @@ object RuntimeThemeResolver {
                 themeAudioCuesEnabled = themeState.themeAudioCuesEnabled,
                 themeCarAvatarEnabled = themeState.themeCarAvatarEnabled,
                 themeVoicePromptsEnabled = themeState.themeVoicePromptsEnabled,
-                pitWallPreferences = normalizedPitWall
+                pitWallPreferences = normalizedPitWall,
+                fullUiTheme = fullUiTheme
             )
         }
 
-        val active = themeState.effectiveActiveThemeFor(driverMode)
-        val isNonDefault = active.id != CockpitThemeSpec.DEFAULT_THEME_ID
-        val swatchIndex = if (isNonDefault) themeState.selectedSwatchIndexFor(active.id) else 0
-        val swatch = if (isNonDefault) active.vehicle.colorSwatches.getOrNull(swatchIndex) else null
+        val selectedActive = themeState.effectiveActiveThemeFor(driverMode)
+        val isSelectedNonDefault = selectedActive.id != CockpitThemeSpec.DEFAULT_THEME_ID
+        // Full-UI themes are complete built-in visual systems. Community/custom cockpit recolors
+        // remain fully supported, but are scoped to OG so imported colors cannot leak into Waze,
+        // Google, Apple, or Signature.
+        val visualActive = if (fullUiTheme == FullUiTheme.OG) selectedActive else CockpitThemeSpec.DEFAULT
+        val isVisualCustomOrNonDefault = fullUiTheme == FullUiTheme.OG && isSelectedNonDefault
+        val swatchIndex = if (isVisualCustomOrNonDefault) themeState.selectedSwatchIndexFor(visualActive.id) else 0
+        val swatch = if (isVisualCustomOrNonDefault) visualActive.vehicle.colorSwatches.getOrNull(swatchIndex) else null
 
         return ResolvedRuntimeTheme(
             isBanditOverride = false,
-            isCustomOrNonDefaultActive = isNonDefault,
-            spec = active,
+            isCustomOrNonDefaultActive = isVisualCustomOrNonDefault,
+            spec = visualActive,
             activeSwatchIndex = swatchIndex,
             activeSwatch = swatch,
             themeAudioCuesEnabled = themeState.themeAudioCuesEnabled,
             themeCarAvatarEnabled = themeState.themeCarAvatarEnabled,
             themeVoicePromptsEnabled = themeState.themeVoicePromptsEnabled,
-            pitWallPreferences = normalizedPitWall
+            pitWallPreferences = normalizedPitWall,
+            fullUiTheme = fullUiTheme
         )
     }
 
