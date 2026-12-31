@@ -30,11 +30,11 @@ import kotlin.math.sqrt
  * (Circular G-Force Meter + Dynamically Scaling Altimeter Graph) across `L`, `1`, and `2` buckets.
  *
  * Phase 5 Step 2 guarantees:
- * 1. **Sensor Lifecycle Hygiene**: Pins accelerometer (`TYPE_LINEAR_ACCELERATION` + `TYPE_GRAVITY`
- *    or `TYPE_ACCELEROMETER` fallback) and barometric pressure (`TYPE_PRESSURE`) listeners strictly
- *    to `SENSOR_DELAY_GAME` (~50 Hz), unregistering all listeners completely whenever the toggle is
- *    `None` or the driving session is idle (no Android Auto, no trusted car Bluetooth, no active
- *    route, and stationary for >= 60s).
+ * 1. **Sensor Lifecycle Hygiene**: Pins motion accelerometer (`TYPE_LINEAR_ACCELERATION` +
+ *    `TYPE_GRAVITY` or `TYPE_ACCELEROMETER` fallback) listeners strictly to `SENSOR_DELAY_GAME`
+ *    (~50 Hz) while using lower-power `SENSOR_DELAY_UI` for slow-changing barometric pressure,
+ *    unregistering all listeners completely whenever the toggle is `None` or the driving session is
+ *    idle (no Android Auto, no trusted car Bluetooth, no active route, and stationary for >= 60s).
  * 2. **Gravity-Vector Leveling & Calibration**: Projects 3D linear acceleration onto the leveled
  *    horizontal vehicle plane using gravity vector + display rotation (compensating for mounting
  *    angle and folded/unfolded posture) and applies persisted parked zero offsets.
@@ -250,6 +250,12 @@ class TelemetryGaugeTracker(
 
     private var state: TelemetryGaugeState = TelemetryGaugeState()
 
+    // Display rotation changes are rare compared with the 50 Hz accelerometer stream. Cache the
+    // inexpensive system lookup for a quarter-second instead of querying DisplayManager per sample.
+    private var cachedDisplayRotation: Int = Surface.ROTATION_0
+    private var lastDisplayRotationLookupMs: Long = 0L
+    private var hasDisplayRotationLookup: Boolean = false
+
     // Idle lifecycle tracking (no car session, no trusted BT, no active route, stationary >= 60s)
     private var stationarySinceMs: Long? = null
     private var isSessionIdle: Boolean = false
@@ -436,7 +442,9 @@ class TelemetryGaugeTracker(
             }
         }
         pressureSensor?.let {
-            if (runCatching { mgr.registerListener(this, it, SENSOR_RATE) }.getOrDefault(false)) {
+            // Barometric altitude changes slowly and is smoothed before display; UI rate preserves
+            // the visible graph while avoiding unnecessary 50 Hz sensor wakeups.
+            if (runCatching { mgr.registerListener(this, it, PRESSURE_SENSOR_RATE) }.getOrDefault(false)) {
                 anyRegistered = true
             }
         }
@@ -465,6 +473,9 @@ class TelemetryGaugeTracker(
         }
         isLinearAccelRegistered = false
         isFallbackAccelRegistered = false
+        cachedDisplayRotation = Surface.ROTATION_0
+        lastDisplayRotationLookupMs = 0L
+        hasDisplayRotationLookup = false
         hasGravityFix = false
         gravX = 0.0
         gravY = 0.0
@@ -526,7 +537,7 @@ class TelemetryGaugeTracker(
 
     /**
      * Evaluates sensor lifecycle hygiene based on the confirmed idle rule:
-     * Unregisters all `SENSOR_DELAY_GAME` listeners completely whenever `slotMode == NONE` OR
+     * Unregisters all motion/pressure listeners completely whenever `slotMode == NONE` OR
      * `!isDrivingSessionActive && !isMoving` for `>= 60s`. Re-registers immediately on activity.
      */
     @Synchronized
@@ -922,7 +933,7 @@ class TelemetryGaugeTracker(
         axMps2: Double,
         ayMps2: Double,
         azMps2: Double,
-        displayRotation: Int = resolveDisplayRotation()
+        displayRotation: Int = resolveDisplayRotation(System.currentTimeMillis())
     ): Pair<Double, Double> {
         val gravityDivisor = STANDARD_GRAVITY_MPS2_F.toDouble()
         val gMag = sqrt(gravX * gravX + gravY * gravY + gravZ * gravZ)
@@ -1011,12 +1022,25 @@ class TelemetryGaugeTracker(
         else -> ax to ay
     }
 
-    private fun resolveDisplayRotation(): Int {
-        val ctx = appContext ?: return Surface.ROTATION_0
-        return runCatching {
-            val dm = ctx.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
-            dm?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
-        }.getOrDefault(Surface.ROTATION_0)
+    private fun resolveDisplayRotation(nowMs: Long): Int {
+        if (!shouldRefreshDisplayRotation(
+                lastLookupMs = lastDisplayRotationLookupMs,
+                nowMs = nowMs,
+                hasCachedValue = hasDisplayRotationLookup
+            )
+        ) {
+            return cachedDisplayRotation
+        }
+        val rotation = appContext?.let { ctx ->
+            runCatching {
+                val dm = ctx.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+                dm?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
+            }.getOrDefault(Surface.ROTATION_0)
+        } ?: Surface.ROTATION_0
+        cachedDisplayRotation = rotation
+        lastDisplayRotationLookupMs = nowMs
+        hasDisplayRotationLookup = true
+        return rotation
     }
 
     /**
@@ -1032,7 +1056,7 @@ class TelemetryGaugeTracker(
         ayMps2: Double,
         azMps2: Double,
         nowMs: Long = System.currentTimeMillis(),
-        displayRotation: Int = resolveDisplayRotation(),
+        displayRotation: Int = DISPLAY_ROTATION_AUTO,
         speedMph: Double? = null,
         isAaProjected: Boolean? = null,
         hasActiveVehicleBtLink: Boolean? = null,
@@ -1041,7 +1065,17 @@ class TelemetryGaugeTracker(
         if (!state.slotMode.isEnabled) return state
         if (!axMps2.isFinite() || !ayMps2.isFinite() || !azMps2.isFinite()) return state
 
-        val (rawLatG, rawLongG) = projectGravityLeveledHorizontalG(axMps2, ayMps2, azMps2, displayRotation)
+        val effectiveDisplayRotation = if (displayRotation in Surface.ROTATION_0..Surface.ROTATION_270) {
+            displayRotation
+        } else {
+            resolveDisplayRotation(nowMs)
+        }
+        val (rawLatG, rawLongG) = projectGravityLeveledHorizontalG(
+            axMps2,
+            ayMps2,
+            azMps2,
+            effectiveDisplayRotation
+        )
         val clampedRawLat = rawLatG.coerceIn(-MAX_VALID_G, MAX_VALID_G)
         val clampedRawLong = rawLongG.coerceIn(-MAX_VALID_G, MAX_VALID_G)
 
@@ -1149,7 +1183,7 @@ class TelemetryGaugeTracker(
     }
 
     /**
-     * Ingests a barometric pressure sample (hPa) at `SENSOR_DELAY_GAME`.
+     * Ingests a barometric pressure sample (hPa) at lower-power `SENSOR_DELAY_UI`.
      * Drives smooth short-term elevation deltas ONLY once the GPS `< 15m` cold-start lock has
      * been established so pre-lock barometer readings never plot bogus unanchored curves.
      */
@@ -1588,7 +1622,7 @@ class TelemetryGaugeTracker(
             return state
         }
 
-        // Hysteresis elevation delta: hold anchor across smooth 50 Hz barometric / 1 Hz GPS
+        // Hysteresis elevation delta: hold anchor across smooth UI-rate barometric / 1 Hz GPS
         // micro-steps until net displacement reaches >= 1.2 m so smooth climbs/descents never
         // drop to 0.0 m while small stationary jitter remains suppressed.
         val effectiveDelta = if (state.isAltitudeLocked) {
@@ -2058,6 +2092,9 @@ class TelemetryGaugeTracker(
 
     companion object {
         const val SENSOR_RATE: Int = SensorManager.SENSOR_DELAY_GAME
+        const val PRESSURE_SENSOR_RATE: Int = SensorManager.SENSOR_DELAY_UI
+        internal const val DISPLAY_ROTATION_CACHE_MS: Long = 250L
+        private const val DISPLAY_ROTATION_AUTO: Int = -1
         const val IDLE_UNREGISTER_DELAY_MS: Long = 60_000L
         const val PARKED_CALIBRATION_MAX_MPH: Double = 2.0
         const val IDLE_MOVING_THRESHOLD_MPH: Double = 1.5
@@ -2074,6 +2111,18 @@ class TelemetryGaugeTracker(
         private const val RAW_ACCEL_TILT_EVAL_MIN_MPS2: Double = 8.0
         private const val RAW_ACCEL_TILT_EVAL_MAX_MPS2: Double = 11.5
         private const val MOUNT_GRAVITY_SETTLED_STEP_MAX_DEG: Double = 3.0
+
+        /** Pure-JVM cache gate used to avoid a DisplayManager lookup on every 50 Hz IMU frame. */
+        internal fun shouldRefreshDisplayRotation(
+            lastLookupMs: Long,
+            nowMs: Long,
+            hasCachedValue: Boolean,
+            cacheMs: Long = DISPLAY_ROTATION_CACHE_MS
+        ): Boolean {
+            if (!hasCachedValue || lastLookupMs <= 0L) return true
+            val ageMs = nowMs - lastLookupMs
+            return ageMs < 0L || ageMs >= cacheMs
+        }
 
         /**
          * Pure-JVM 3D angular delta (in degrees `0..180`) between two gravity vectors.
@@ -2179,7 +2228,7 @@ class TelemetryGaugeTracker(
 
         /**
          * Pure-JVM hysteresis elevation accumulator: keeps [anchorAltitudeMeters] fixed across
-         * sub-deadband barometric (50 Hz) or smoothed GPS (1 Hz) micro-steps until cumulative
+         * sub-deadband barometric (UI-rate) or smoothed GPS (1 Hz) micro-steps until cumulative
          * vertical displacement reaches at least [deadbandMeters] (1.2 m), then credits the full
          * bounded delta (`<= maxStepMeters`) and advances the anchor.
          *

@@ -31,18 +31,12 @@ data class ImuMotionSnapshot(
  */
 class ImuMotionTracker : SensorEventListener {
 
-    private data class AccelSample(
-        val timestampMs: Long,
-        val magnitudeMps2: Double,
-        val longitudinalMps2: Double
-    )
-
     private var sensorManager: SensorManager? = null
     private var linearAccelSensor: Sensor? = null
     private var gyroSensor: Sensor? = null
     private var isRegistered: Boolean = false
 
-    private val accelWindow = ArrayDeque<AccelSample>()
+    private val accelWindow = PerfImuAccelWindow()
     private var lastAccelMs: Long = 0L
     private var lastGyroMs: Long = 0L
     private var lowVarianceSinceMs: Long? = null
@@ -171,11 +165,8 @@ class ImuMotionTracker : SensorEventListener {
         // Phone mounted in car (portrait or landscape): longitudinal axis is typically Y or Z
         val longitudinal = if (abs(ay) >= abs(az)) ay else az
 
-        accelWindow.addLast(AccelSample(nowMs, mag, longitudinal))
-        val cutoff = nowMs - ACCEL_WINDOW_MS
-        while (accelWindow.isNotEmpty() && accelWindow.first().timestampMs < cutoff) {
-            accelWindow.removeFirst()
-        }
+        accelWindow.add(nowMs, mag)
+        accelWindow.pruneOlderThan(nowMs - ACCEL_WINDOW_MS)
 
         val variance = computeMagnitudeVariance()
         val meanMag = computeMeanMagnitude()
@@ -248,10 +239,7 @@ class ImuMotionTracker : SensorEventListener {
      */
     @Synchronized
     fun sampleAndConsumeYaw(nowMs: Long = System.currentTimeMillis()): ImuMotionSnapshot {
-        val cutoff = nowMs - ACCEL_WINDOW_MS
-        while (accelWindow.isNotEmpty() && accelWindow.first().timestampMs < cutoff) {
-            accelWindow.removeFirst()
-        }
+        accelWindow.pruneOlderThan(nowMs - ACCEL_WINDOW_MS)
 
         val hasAccel = lastAccelMs > 0L && (nowMs - lastAccelMs) <= SENSOR_STALE_MS
         val hasGyro = lastGyroMs > 0L && (nowMs - lastGyroMs) <= SENSOR_STALE_MS
@@ -286,23 +274,9 @@ class ImuMotionTracker : SensorEventListener {
         return (nowMs - since) >= STATIONARY_DWELL_MS
     }
 
-    private fun computeMeanMagnitude(): Double {
-        if (accelWindow.isEmpty()) return 0.0
-        var sum = 0.0
-        for (s in accelWindow) sum += s.magnitudeMps2
-        return sum / accelWindow.size
-    }
+    private fun computeMeanMagnitude(): Double = accelWindow.meanMagnitude()
 
-    private fun computeMagnitudeVariance(): Double {
-        if (accelWindow.size < 2) return 0.0
-        val mean = computeMeanMagnitude()
-        var sqSum = 0.0
-        for (s in accelWindow) {
-            val diff = s.magnitudeMps2 - mean
-            sqSum += diff * diff
-        }
-        return sqSum / accelWindow.size
-    }
+    private fun computeMagnitudeVariance(): Double = accelWindow.magnitudeVariance()
 
     companion object {
         const val STOP_SPEED_MPS: Double = 0.89408 // 2.0 mph
