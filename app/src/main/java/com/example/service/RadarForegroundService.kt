@@ -22,6 +22,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Observer
 import com.example.ai.RadarAiRepository
 import com.example.audio.AlertAudioManager
+import com.example.audio.AlertTonePattern
+import com.example.audio.AlertToneSynthesizer
 import com.example.db.AlertDatabaseRepository
 import com.example.db.AutoMuteOrigin
 import com.example.db.AutoMuteZoneEntity
@@ -3265,6 +3267,7 @@ class RadarForegroundService : Service() {
     private lateinit var pollingCoordinator: BackgroundPollingCoordinator
     private lateinit var breadcrumbRepository: RouteBreadcrumbRepository
     private lateinit var trafficCameraRepository: TrafficCameraRepository
+    private lateinit var deflockAlprRepository: DeflockAlprRepository
     private lateinit var roadControlLearningEngine: RoadControlLearningEngine
     private lateinit var radarDb: RadarAlertDatabase
     private lateinit var vehicleProfileMonitor: VehicleProfileMonitor
@@ -3469,6 +3472,10 @@ class RadarForegroundService : Service() {
     private val pendingBreadcrumbQueue = ArrayDeque<PendingBreadcrumbFix>()
     private var breadcrumbWorkerRunning: Boolean = false
     private var cameraRefreshJob: Job? = null
+    private var alprCameraRefreshJob: Job? = null
+    private val deflockAlprAlertTracker = DeflockAlprAlertTracker()
+    @Volatile private var lastAlprCoverageCheckAtMs: Long = 0L
+    @Volatile private var lastAlprRefreshLogKey: String = ""
     private var roadControlTickJob: Job? = null
     private var roadControlRecomputeJob: Job? = null
     @Volatile private var lastRoadControlEvalAtMs: Long = 0L
@@ -3525,6 +3532,10 @@ class RadarForegroundService : Service() {
             dao = radarDb.trafficCameraDao(),
             appContext = applicationContext
         )
+        deflockAlprRepository = DeflockAlprRepository(
+            diskCache = DeflockAlprDiskCache(File(applicationContext.filesDir, "deflock_alpr_cache.json")),
+            customEndpointProvider = { RadarAppState.settings.value.overpassEndpointUrl }
+        )
         roadControlLearningEngine = RoadControlLearningEngine(this, alertDbRepository)
         sabreClient = SabreClient(this)
         audioManager = AlertAudioManager(this)
@@ -3576,6 +3587,12 @@ class RadarForegroundService : Service() {
                 val cams = trafficCameraRepository.loadCachedCameras()
                 cachedTrafficCameras = cams
                 RadarAppState.updateTrafficCameras(cams)
+            }
+            runCatching {
+                val cachedAlprCameras = deflockAlprRepository.peekCachedCameras()
+                if (cachedAlprCameras.isNotEmpty()) {
+                    RadarAppState.updateAlprCameras(cachedAlprCameras)
+                }
             }
             val hydratedLastTripId = runCatching {
                 settingsStore.hydrateServiceStartupMetadata()
@@ -4177,6 +4194,26 @@ class RadarForegroundService : Service() {
                         RadarAppState.currentLocation.value?.let { loc ->
                             maybeRefreshOsmRoadControlsAsync(loc, settings, System.currentTimeMillis())
                         }
+                    }
+                }
+                if ((settings.alprCameraAlertsEnabled != prev.alprCameraAlertsEnabled &&
+                        !settings.alprCameraAlertsEnabled) ||
+                    settings.clampedAlprCameraAlertRadiusMeters != prev.clampedAlprCameraAlertRadiusMeters
+                ) {
+                    deflockAlprAlertTracker.reset()
+                    RadarAppState.updateActiveAlprCameraAlert(null)
+                }
+                if (settings.showAlprCamerasEnabled != prev.showAlprCamerasEnabled ||
+                    settings.alprCameraAlertsEnabled != prev.alprCameraAlertsEnabled ||
+                    settings.overpassEndpointUrl != prev.overpassEndpointUrl
+                ) {
+                    lastAlprCoverageCheckAtMs = 0L
+                    if (settings.showAlprCamerasEnabled || settings.alprCameraAlertsEnabled) {
+                        RadarAppState.currentLocation.value?.let { loc ->
+                            maybeRefreshAlprCamerasAsync(loc, settings, System.currentTimeMillis())
+                        }
+                    } else {
+                        alprCameraRefreshJob?.cancel()
                     }
                 }
                 if (settings.showBreadcrumbs7Day != prev.showBreadcrumbs7Day) {
@@ -6544,6 +6581,8 @@ class RadarForegroundService : Service() {
             refreshEnforcementRiskState()
             refreshThreatSegmentsIfNeeded()
             evaluateTrafficCamerasAhead(enrichedLocation, speedMph, settings, nowMs)
+            evaluateAlprCameras(enrichedLocation, settings, nowMs)
+            maybeRefreshAlprCamerasAsync(enrichedLocation, settings, nowMs)
             maybeRunWeeklyWifiCameraRefreshAsync(enrichedLocation, nowMs)
             if (settings.showRoadControlsEnabled) {
                 maybeRefreshOsmRoadControlsAsync(enrichedLocation, settings, nowMs)
@@ -10790,6 +10829,123 @@ class RadarForegroundService : Service() {
                 "$label $distLabel$limitSuffix$roadSuffix$lockoutSuffix",
                 isWarning = !suppressedByLockout
             )
+        }
+    }
+
+    /**
+     * Entry-edge ALPR privacy alert evaluation. The optional beep intentionally calls
+     * [AlertToneSynthesizer.playPatternAsync] directly on the existing navigation audio attributes:
+     * it never requests audio focus, ducks media, or touches TTS/focus machinery.
+     */
+    private fun evaluateAlprCameras(
+        location: Location,
+        settings: RadarHudSettings,
+        nowMs: Long
+    ) {
+        val evaluation = deflockAlprAlertTracker.evaluate(
+            lat = location.latitude,
+            lng = location.longitude,
+            cameras = RadarAppState.alprCameras.value,
+            alertsEnabled = settings.alprCameraAlertsEnabled,
+            radiusMeters = settings.clampedAlprCameraAlertRadiusMeters.toDouble(),
+            nowMs = nowMs
+        )
+        RadarAppState.updateActiveAlprCameraAlert(evaluation.activeAlert)
+        val entry = evaluation.entryAlert ?: return
+        val camera = entry.camera
+        val distLabel = if (settings.useMetricUnits) {
+            "${entry.distanceMeters.roundToInt()} m"
+        } else {
+            "${(entry.distanceMeters * 3.2808399).roundToInt()} ft"
+        }
+        val operatorOrManufacturer = camera.manufacturer.takeIf { it.isNotBlank() }
+            ?: camera.operatorName.takeIf { it.isNotBlank() }
+            ?: "License-plate reader"
+        val muted = RadarAppState.isManualMuteActive(nowMs) ||
+            RadarAppState.isInstantMuteActive(nowMs) ||
+            RadarAppState.activeStandaloneLockoutCue.value != null ||
+            RadarAppState.isAlertMuted(camera.id, nowMs)
+        val beepAllowed = settings.alprCameraBeepEnabled &&
+            settings.alertTonesEnabled &&
+            !muted
+        val hasHigherPriorityThreat = RadarAppState.activeThreatUiState.value.primaryThreat != null ||
+            RadarAppState.activeRadarAlert.value != null
+        if (!hasHigherPriorityThreat) {
+            RadarAppState.postThreatBanner(
+                ThreatBanner(
+                    id = camera.id,
+                    title = "ALPR CAMERA • $distLabel",
+                    subtitle = "$operatorOrManufacturer • OSM/DeFlock privacy layer",
+                    isRadar = false,
+                    isCritical = false,
+                    isSilent = !beepAllowed,
+                    createdAtMs = nowMs,
+                    distanceFeet = (entry.distanceMeters * 3.2808399).roundToInt()
+                )
+            )
+        }
+        if (beepAllowed) {
+            AlertToneSynthesizer.playPatternAsync(
+                pattern = AlertTonePattern.POLICE_AHEAD_CHIME,
+                audioAttributes = audioManager.navAudioAttributes,
+                signalBars = 3
+            )
+        }
+        RadarAppState.appendLog(
+            "ALPR",
+            "License-plate reader within $distLabel ($operatorOrManufacturer)",
+            isWarning = beepAllowed
+        )
+    }
+
+    private fun maybeRefreshAlprCamerasAsync(
+        location: Location,
+        settings: RadarHudSettings,
+        nowMs: Long
+    ) {
+        if (!settings.showAlprCamerasEnabled && !settings.alprCameraAlertsEnabled) return
+        if (!location.latitude.isFinite() || !location.longitude.isFinite()) return
+        if (abs(location.latitude) > 90.0 || abs(location.longitude) > 180.0) return
+        if (alprCameraRefreshJob?.isActive == true) return
+        if (lastAlprCoverageCheckAtMs > 0L && nowMs - lastAlprCoverageCheckAtMs < 5_000L) return
+        lastAlprCoverageCheckAtMs = nowMs
+        val lat = location.latitude
+        val lng = location.longitude
+        alprCameraRefreshJob = serviceScope.launch(Dispatchers.IO) {
+            val result = deflockAlprRepository.ensureCamerasForLocation(
+                lat = lat,
+                lng = lng,
+                forceRefresh = false
+            )
+            if (isActive) {
+                RadarAppState.updateAlprCameras(result.cameras)
+            }
+            val logKey = when (result.status) {
+                AlprRefreshStatus.REFRESHED -> "refreshed:${result.cameras.size}:${result.coverage?.fetchedAtMs ?: 0L}"
+                AlprRefreshStatus.EMPTY_ERROR,
+                AlprRefreshStatus.EMPTY_BACKOFF -> "empty:${result.errorMessage}:${result.nextNetworkAllowedAtMs}"
+                AlprRefreshStatus.STALE_REUSED -> "stale:${result.errorMessage}:${result.nextNetworkAllowedAtMs}"
+                AlprRefreshStatus.CACHE_HIT -> "cache"
+            }
+            if (logKey != lastAlprRefreshLogKey) {
+                lastAlprRefreshLogKey = logKey
+                when (result.status) {
+                    AlprRefreshStatus.REFRESHED -> RadarAppState.appendLog(
+                        "DEFLOCK",
+                        "Synced ${result.cameras.size} ALPR cameras (${(result.coverage?.radiusMeters ?: 0.0) / 1000.0} km regional cache)"
+                    )
+                    AlprRefreshStatus.EMPTY_ERROR -> RadarAppState.appendLog(
+                        "DEFLOCK",
+                        "ALPR cache unavailable: ${result.errorMessage ?: "network refresh failed"}",
+                        isWarning = true
+                    )
+                    AlprRefreshStatus.STALE_REUSED -> RadarAppState.appendLog(
+                        "DEFLOCK",
+                        "Using cached ALPR cameras (${result.errorMessage ?: "refresh deferred"})"
+                    )
+                    else -> Unit
+                }
+            }
         }
     }
 
