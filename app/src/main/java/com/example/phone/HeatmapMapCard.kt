@@ -83,6 +83,7 @@ import com.example.overlays.WzSabreMarkerDrawables
 import com.example.overlays.ZoneLabelBadgeOverlay
 import com.example.service.MapsConfig
 import com.example.state.AlertEncounter
+import com.example.state.FullUiTheme
 import com.example.state.HeatmapRoadControlPin
 import com.example.state.MapViewTheme
 import com.example.state.RadarAppState
@@ -280,6 +281,7 @@ internal fun GroupedAlertHeatmapCard(
     val lifecycleOwner = LocalLifecycleOwner.current
     val colors = RadarTheme.colors
     val tomTomKeyRevision by RadarAppState.tomTomKeyRevision.collectAsStateWithLifecycle()
+    val fullUiTheme = RadarAppState.settings.collectAsStateWithLifecycle().value.fullUiTheme
     val hasTomTomKey = remember(tomTomKeyRevision) { MapsConfig.hasConfiguredTomTomKey() }
     val appCarSessionActive by RadarAppState.carSessionActive.collectAsStateWithLifecycle()
     val isAndroidAutoProjecting = carSessionActive || appCarSessionActive
@@ -548,6 +550,7 @@ internal fun GroupedAlertHeatmapCard(
         object {
             var useDarkMap: Boolean? = null
             var viewTheme: MapViewTheme? = null
+            var fullUiTheme: FullUiTheme? = null
             var tomTomKeyRevision: Long? = null
             var radarList: List<AlertEncounter>? = null
             var sabreList: List<SabreHistoricalAlert>? = null
@@ -745,10 +748,12 @@ internal fun GroupedAlertHeatmapCard(
                                 viewTheme = viewTheme,
                                 existingLabelsOverlay = labelsTileOverlay,
                                 clearCache = false,
-                                onLabelsOverlayUpdated = { updated -> labelsTileOverlay = updated }
+                                onLabelsOverlayUpdated = { updated -> labelsTileOverlay = updated },
+                                fullUiTheme = fullUiTheme
                             )
                             cache.useDarkMap = useDarkMap
                             cache.viewTheme = viewTheme
+                            cache.fullUiTheme = fullUiTheme
                             cache.tomTomKeyRevision = tomTomKeyRevision
                         }
                     }
@@ -756,11 +761,14 @@ internal fun GroupedAlertHeatmapCard(
                 update = { view ->
                     if (!shouldKeepMapActive) return@AndroidView
                     var dirty = false
-                    val themeChanged = cache.useDarkMap != useDarkMap || cache.viewTheme != viewTheme
+                    val themeChanged = cache.useDarkMap != useDarkMap ||
+                        cache.viewTheme != viewTheme ||
+                        cache.fullUiTheme != fullUiTheme
                     val keyChanged = cache.tomTomKeyRevision != tomTomKeyRevision
                     if (themeChanged || keyChanged) {
                         cache.useDarkMap = useDarkMap
                         cache.viewTheme = viewTheme
+                        cache.fullUiTheme = fullUiTheme
                         cache.tomTomKeyRevision = tomTomKeyRevision
                         applyTileStackToMapView(
                             mapView = view,
@@ -770,7 +778,8 @@ internal fun GroupedAlertHeatmapCard(
                             existingLabelsOverlay = labelsTileOverlay,
                             clearCache = themeChanged,
                             forceTileSourceRefresh = keyChanged,
-                            onLabelsOverlayUpdated = { updated -> labelsTileOverlay = updated }
+                            onLabelsOverlayUpdated = { updated -> labelsTileOverlay = updated },
+                            fullUiTheme = fullUiTheme
                         )
                         dirty = true
                     }

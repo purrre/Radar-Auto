@@ -95,6 +95,7 @@ import com.example.state.AaVehicleDisplayConfig
 import com.example.state.AmbientWeatherSnapshot
 import com.example.state.DeadReckoningState
 import com.example.state.DetectorGpsPoi
+import com.example.state.FullUiTheme
 import com.example.state.LatLngPoint
 import com.example.state.MapStyleMode
 import com.example.state.MapViewTheme
@@ -1536,6 +1537,7 @@ internal data class PhoneRouteOverlaySignature(
     val destinationLngBits: Long,
     val densityBucket: Int,
     val activeRouteColorArgb: Int,
+    val routeStyleKey: Int = 0,
     val hasActiveRoute: Boolean,
     val fallbackStartLatBits: Long = 0L,
     val fallbackStartLngBits: Long = 0L
@@ -1568,6 +1570,7 @@ internal fun computePhoneRouteOverlaySignature(
     activeDestination: RouteDestination?,
     density: Float,
     activeRouteColorArgb: Int = PHONE_ACTIVE_ROUTE_DEFAULT_CYAN_ARGB,
+    routeStyleKey: Int = 0,
     hasActiveRoute: Boolean = routeAlternatives.isNotEmpty() || rawActivePts.size >= 2 || activeDestination != null,
     fallbackStartPoint: LatLngPoint? = null
 ): PhoneRouteOverlaySignature {
@@ -1625,6 +1628,7 @@ internal fun computePhoneRouteOverlaySignature(
         destinationLngBits = activeDestination?.lng?.toRawBits() ?: 0L,
         densityBucket = densityBucket,
         activeRouteColorArgb = activeRouteColorArgb,
+        routeStyleKey = routeStyleKey,
         hasActiveRoute = hasActiveRoute,
         fallbackStartLatBits = effectiveFallbackStart?.lat?.toRawBits() ?: 0L,
         fallbackStartLngBits = effectiveFallbackStart?.lng?.toRawBits() ?: 0L
@@ -2178,7 +2182,7 @@ internal fun RouteOverviewMapCanvas(
     val isTouchGestureActive = remember { AtomicBoolean(false) }
     val lastAppliedPhoneOffsetYHolder = remember { intArrayOf(Int.MIN_VALUE) }
     val lastAppliedPhoneMapOrientHolder = remember { floatArrayOf(0f) }
-    var lastAppliedTileTheme by remember { mutableStateOf<Pair<Boolean, MapViewTheme>?>(null) }
+    var lastAppliedTileTheme by remember { mutableStateOf<Triple<Boolean, MapViewTheme, FullUiTheme>?>(null) }
     var lastAppliedKeyRevision by remember { mutableStateOf(tomTomKeyRevision) }
 
     fun isProgrammaticCameraMoveActive(): Boolean =
@@ -2546,9 +2550,9 @@ internal fun RouteOverviewMapCanvas(
     }
 
     // Apply dark/light base tile stack and refresh live on TomTom key updates (never clearing disk cache)
-    LaunchedEffect(mapView, useDarkMap, viewTheme, shouldKeepMapActive, tomTomKeyRevision) {
+    LaunchedEffect(mapView, useDarkMap, viewTheme, settings.fullUiTheme, shouldKeepMapActive, tomTomKeyRevision) {
         if (!shouldKeepMapActive) return@LaunchedEffect
-        val nextTheme = useDarkMap to viewTheme
+        val nextTheme = Triple(useDarkMap, viewTheme, settings.fullUiTheme)
         val themeChanged = lastAppliedTileTheme != nextTheme
         val keyChanged = lastAppliedKeyRevision != tomTomKeyRevision
         if (themeChanged || keyChanged) {
@@ -2560,7 +2564,8 @@ internal fun RouteOverviewMapCanvas(
                 existingLabelsOverlay = labelsTileOverlay,
                 clearCache = themeChanged && lastAppliedTileTheme != null,
                 forceTileSourceRefresh = keyChanged,
-                onLabelsOverlayUpdated = { labelsTileOverlay = it }
+                onLabelsOverlayUpdated = { labelsTileOverlay = it },
+                fullUiTheme = settings.fullUiTheme
             )
             lastAppliedTileTheme = nextTheme
             lastAppliedKeyRevision = tomTomKeyRevision
@@ -2606,12 +2611,13 @@ internal fun RouteOverviewMapCanvas(
     val driverMode by RadarAppState.driverMode.collectAsStateWithLifecycle()
     val cockpitThemeState by RadarAppState.cockpitThemeState.collectAsStateWithLifecycle()
     val pitWallPreferences by RadarAppState.pitWallPreferences.collectAsStateWithLifecycle()
-    val runtimeTheme = remember(driverMode, banditModeEnabled, cockpitThemeState, pitWallPreferences) {
+    val runtimeTheme = remember(driverMode, banditModeEnabled, cockpitThemeState, pitWallPreferences, settings.fullUiTheme) {
         com.example.theme.RuntimeThemeResolver.resolve(
             driverMode = driverMode,
             banditModeEnabled = banditModeEnabled,
             themeState = cockpitThemeState,
-            pitWallPreferences = pitWallPreferences
+            pitWallPreferences = pitWallPreferences,
+            fullUiTheme = settings.fullUiTheme
         )
     }
 
@@ -4144,13 +4150,23 @@ internal fun RouteOverviewMapCanvas(
 
     // Render layered routes (muted alternatives underneath, bold cyan + traffic active route on top),
     // Start/Destination pins, and tappable time-delta callout pills
-    val activeRouteColorArgb = if (!runtimeTheme.isBanditOverride && runtimeTheme.isCustomOrNonDefaultActive) {
+    val fullUiRouteTokens = remember(settings.fullUiTheme, useDarkMap) {
+        com.example.theme.FullUiThemeCatalog.tokens(settings.fullUiTheme, useDarkMap)
+    }
+    val activeRouteColorArgb = if (!runtimeTheme.isBanditOverride && runtimeTheme.isFullUiThemeActive) {
+        fullUiRouteTokens.routePrimaryArgb
+    } else if (!runtimeTheme.isBanditOverride && runtimeTheme.isCustomOrNonDefaultActive) {
         runtimeTheme.routeColorArgb
     } else {
         AndroidColor.rgb(0, 229, 255)
     }
 
     val threatRouteSegments by RadarAppState.threatRouteSegments.collectAsStateWithLifecycle()
+    val fullUiRouteStyleKey = if (runtimeTheme.isFullUiThemeActive) {
+        (settings.fullUiTheme.ordinal + 1) * 10 + if (useDarkMap) 1 else 0
+    } else {
+        0
+    }
 
     LaunchedEffect(
         mapView,
@@ -4161,6 +4177,7 @@ internal fun RouteOverviewMapCanvas(
         activeDestination,
         useDarkMap,
         settings.mapStyleMode,
+        settings.fullUiTheme,
         activeRouteColorArgb,
         hasActiveRoute,
         shouldKeepMapActive
@@ -4194,6 +4211,7 @@ internal fun RouteOverviewMapCanvas(
             activeDestination = activeDestination,
             density = density,
             activeRouteColorArgb = activeRouteColorArgb,
+            routeStyleKey = fullUiRouteStyleKey,
             hasActiveRoute = hasActiveRoute,
             fallbackStartPoint = fallbackStartPt
         )
@@ -4217,12 +4235,16 @@ internal fun RouteOverviewMapCanvas(
 
         // 1) Muted translucent alternative routes rendered underneath the active route
         if (routeAlternatives.size > 1) {
-            val altOutlineArgb = if (useDarkMap) {
+            val altOutlineArgb = if (runtimeTheme.isFullUiThemeActive) {
+                com.example.theme.FullUiThemeCatalog.withAlpha(fullUiRouteTokens.routeCasingArgb, 132)
+            } else if (useDarkMap) {
                 AndroidColor.argb(120, 10, 16, 28)
             } else {
                 AndroidColor.argb(85, 30, 41, 59)
             }
-            val altFillArgb = if (useDarkMap) {
+            val altFillArgb = if (runtimeTheme.isFullUiThemeActive) {
+                fullUiRouteTokens.routeAlternativeArgb
+            } else if (useDarkMap) {
                 AndroidColor.argb(175, 134, 156, 186)
             } else {
                 AndroidColor.argb(165, 100, 116, 139)
@@ -4278,7 +4300,12 @@ internal fun RouteOverviewMapCanvas(
                 setInfoWindow(null)
                 setPoints(activeGeoPts)
                 outlinePaint.apply {
-                    color = if (useDarkMap) {
+                    color = if (runtimeTheme.isFullUiThemeActive) {
+                        com.example.theme.FullUiThemeCatalog.withAlpha(
+                            fullUiRouteTokens.routeCasingArgb,
+                            if (useDarkMap) 235 else 228
+                        )
+                    } else if (useDarkMap) {
                         AndroidColor.argb(235, 6, 14, 26)
                     } else {
                         AndroidColor.argb(220, 11, 24, 44)
@@ -4741,7 +4768,8 @@ internal fun applyTileStackToMapView(
     clearCache: Boolean,
     onLabelsOverlayUpdated: (Overlay?) -> Unit,
     tomTomApiKeyOverride: String? = null,
-    forceTileSourceRefresh: Boolean = false
+    forceTileSourceRefresh: Boolean = false,
+    fullUiTheme: FullUiTheme = RadarAppState.settings.value.fullUiTheme
 ) {
     val stack = if (tomTomApiKeyOverride != null) {
         MapThemeResolver.resolveTileStack(useDarkMap, viewTheme, tomTomApiKeyOverride)
@@ -4752,8 +4780,8 @@ internal fun applyTileStackToMapView(
             preferCachedTilesWhenKeyMissing = true
         )
     }
-    val bgColor = MapThemeResolver.loadingBackgroundArgb(useDarkMap)
-    val gridColor = MapThemeResolver.loadingGridLineArgb(useDarkMap)
+    val bgColor = MapThemeResolver.loadingBackgroundArgb(useDarkMap, fullUiTheme)
+    val gridColor = MapThemeResolver.loadingGridLineArgb(useDarkMap, fullUiTheme)
     val sourceChanged = mapView.tileProvider.tileSource?.name() != stack.baseTileSource.name()
     if (clearCache && sourceChanged) {
         runCatching { mapView.tileProvider.clearTileCache() }
@@ -4762,7 +4790,7 @@ internal fun applyTileStackToMapView(
     mapView.overlayManager.tilesOverlay.apply {
         loadingBackgroundColor = bgColor
         loadingLineColor = gridColor
-        setColorFilter(MapThemeResolver.colorFilterForTileStack(stack, useDarkMap))
+        setColorFilter(MapThemeResolver.colorFilterForTileStack(stack, useDarkMap, fullUiTheme))
     }
     if (sourceChanged || forceTileSourceRefresh) {
         mapView.setTileSource(stack.baseTileSource)
