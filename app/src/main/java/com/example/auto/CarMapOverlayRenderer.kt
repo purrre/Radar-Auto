@@ -16,6 +16,7 @@ import android.graphics.drawable.Drawable
 import com.example.db.AutoMuteZoneEntity
 import com.example.heatmap.HeatmapOsmdroidOverlay
 import com.example.lockout.LockoutEngine
+import com.example.overlays.AlprCameraMarkerDrawables
 import com.example.overlays.ProximityRingStyle
 import com.example.overlays.TomTomVectorLabelOverlay
 import com.example.overlays.WzSabreMarkerDrawables
@@ -24,6 +25,7 @@ import com.example.service.RouteBreadcrumbRepository
 import com.example.service.TomTomRoadSnapper
 import com.example.service.TrafficCameraRepository
 import com.example.state.AircraftTarget
+import com.example.state.AlprCamera
 import com.example.state.DetectorGpsPoi
 import com.example.state.DetectorGpsPoiType
 import com.example.state.LatLngPoint
@@ -80,6 +82,7 @@ class CarMapOverlayRenderer {
     private val readOnlyRouteOverlays: List<Overlay> = Collections.unmodifiableList(routePolylines)
     private val breadcrumbOverlayScratch = ArrayList<Overlay>(32)
     private val cameraMarkers = mutableListOf<Marker>()
+    private val alprCameraMarkers = mutableListOf<Marker>()
     private val userMarkMarkers = mutableListOf<Marker>()
     private val aircraftMarkers = mutableListOf<Marker>()
     private val roadControlMarkers = mutableListOf<Marker>()
@@ -87,6 +90,7 @@ class CarMapOverlayRenderer {
     private var lastDeadReckoningSig: Int? = null
     private var lastRouteSig: Int? = null
     private var lastCameraSig: Int? = null
+    private var lastAlprCameraSig: Int? = null
     private var lastUserMarkSig: Int? = null
     private var lastAircraftSig: Int? = null
     private var lastRoadControlSig: Int? = null
@@ -142,6 +146,12 @@ class CarMapOverlayRenderer {
     private val cameraDirectionalBitmapCache = HashMap<String, Bitmap>(64)
     private var lastCameraIconScale: Float = Float.NaN
     private var lastCameraIconDensity: Float = Float.NaN
+
+    private val visibleAlprCamerasScratch = ArrayList<AlprCamera>(48)
+    private var lastAlprCameraMapRef: WeakReference<MapView>? = null
+    private val alprCameraMarkerPool = HashMap<String, Marker>(48)
+    private var lastAlprIconScale: Float = Float.NaN
+    private var lastAlprIconDensity: Float = Float.NaN
 
     private val visibleUserMarksScratch = ArrayList<DetectorGpsPoi>(48)
     private var lastUserMarkMapRef: WeakReference<MapView>? = null
@@ -1511,6 +1521,119 @@ class CarMapOverlayRenderer {
     }
 
     /**
+     * Renders the bounded DeFlock/OpenStreetMap ALPR privacy layer as compact teal license-plate
+     * badges. ALPR markers are deliberately independent from enforcement-camera semantics and are
+     * nearest-first capped at 48 so dense urban deployments cannot overwhelm the driving map.
+     */
+    fun renderAlprCameras(
+        map: MapView,
+        cameras: List<AlprCamera>,
+        showAlprCamerasEnabled: Boolean,
+        hazardIconScale: Float = VehicleProfile.DEFAULT_HAZARD_ICON_SCALE,
+        density: Float = map.context?.resources?.displayMetrics?.density?.coerceAtLeast(1f) ?: 1.5f,
+        carPoint: LatLngPoint? = null
+    ): Boolean {
+        val normalizedScale = VehicleProfile.normalizeHazardIconScale(hazardIconScale)
+        val sizeDp = AlprCameraMarkerDrawables.recommendedAlprCameraSizeDp(normalizedScale)
+        val sizePx = AlprCameraMarkerDrawables.recommendedAlprCameraSizePx(normalizedScale, density)
+
+        visibleAlprCamerasScratch.clear()
+        if (showAlprCamerasEnabled) {
+            val valid = cameras.filter {
+                it.id.isNotBlank() && it.lat.isFinite() && it.lng.isFinite() &&
+                    kotlin.math.abs(it.lat) <= 90.0 && kotlin.math.abs(it.lng) <= 180.0
+            }
+            val bounded = if (valid.size > 48 && carPoint != null) {
+                valid.sortedBy { cam ->
+                    haversineMeters(carPoint.lat, carPoint.lng, cam.lat, cam.lng)
+                }.take(48)
+            } else {
+                valid.take(48)
+            }
+            visibleAlprCamerasScratch.addAll(bounded)
+        }
+
+        var nextSig = if (showAlprCamerasEnabled) 1 else 0
+        nextSig = 31 * nextSig + sizePx
+        nextSig = 31 * nextSig + visibleAlprCamerasScratch.size
+        for (i in 0 until visibleAlprCamerasScratch.size) {
+            val cam = visibleAlprCamerasScratch[i]
+            nextSig = 31 * nextSig + cam.id.hashCode()
+            nextSig = 31 * nextSig + (cam.lat * 100_000.0).roundToInt()
+            nextSig = 31 * nextSig + (cam.lng * 100_000.0).roundToInt()
+            nextSig = 31 * nextSig + cam.manufacturer.hashCode()
+        }
+        if (lastAlprCameraSig == nextSig) return false
+        lastAlprCameraSig = nextSig
+
+        if (lastAlprCameraMapRef?.get() !== map) {
+            alprCameraMarkerPool.clear()
+            alprCameraMarkers.clear()
+            lastAlprCameraMapRef = WeakReference(map)
+        }
+        if (alprCameraMarkers.isNotEmpty()) {
+            map.overlays.removeAll(alprCameraMarkers)
+            alprCameraMarkers.clear()
+        }
+        if (visibleAlprCamerasScratch.isEmpty()) {
+            return true
+        }
+
+        val ctx = map.context
+        val iconStyleChanged = lastAlprIconScale != normalizedScale || lastAlprIconDensity != density
+        lastAlprIconScale = normalizedScale
+        lastAlprIconDensity = density
+        for (i in 0 until visibleAlprCamerasScratch.size) {
+            val cam = visibleAlprCamerasScratch[i]
+            val marker = alprCameraMarkerPool[cam.id] ?: Marker(map).also { created ->
+                created.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                created.isFlat = false
+                created.rotation = ProximityRingStyle.ICON_ROTATE_DEG
+                created.setInfoWindow(null)
+                alprCameraMarkerPool[cam.id] = created
+            }
+            val pos = marker.position
+            if (pos == null) {
+                marker.position = GeoPoint(cam.lat, cam.lng)
+            } else if (pos.latitude != cam.lat || pos.longitude != cam.lng) {
+                pos.setCoords(cam.lat, cam.lng)
+            }
+            marker.alpha = 0.86f
+            marker.title = "ALPR Camera"
+            val manufacturerPart = cam.manufacturer.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+            val operatorPart = cam.operatorName.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+            marker.snippet = "OSM/DeFlock privacy layer$manufacturerPart$operatorPart"
+            if (marker.relatedObject != sizePx || iconStyleChanged) {
+                ctx?.let { context ->
+                    marker.icon = AlprCameraMarkerDrawables.createAlprCameraMarkerDrawable(
+                        context = context,
+                        sizeDp = sizeDp,
+                        density = density
+                    )
+                }
+                marker.relatedObject = sizePx
+            }
+            alprCameraMarkers.add(marker)
+            // Keep enforcement-camera icons visually dominant when deployments overlap: insert
+            // ALPR privacy badges below the first attached speed/RLC camera marker.
+            val firstEnforcementIdx = cameraMarkers.asSequence()
+                .map { map.overlays.indexOf(it) }
+                .filter { it >= 0 }
+                .minOrNull()
+                ?: map.overlays.size
+            map.overlays.add(firstEnforcementIdx.coerceIn(0, map.overlays.size), marker)
+        }
+
+        if (alprCameraMarkerPool.size > 96) {
+            alprCameraMarkerPool.clear()
+            for (i in 0 until minOf(visibleAlprCamerasScratch.size, alprCameraMarkers.size)) {
+                alprCameraMarkerPool[visibleAlprCamerasScratch[i].id] = alprCameraMarkers[i]
+            }
+        }
+        return true
+    }
+
+    /**
      * Populates [activeRenderedRlcCameras] strictly from [TrafficCameraType.RED_LIGHT_CAMERA] and
      * [TrafficCameraType.COMBINED] entries whose [Marker] is actively attached to `map.overlays`
      * with visible opacity (`alpha > 0.01f`), guaranteeing a `TRAFFIC_LIGHT` marker is never
@@ -2063,11 +2186,13 @@ class CarMapOverlayRenderer {
         routePolylines.clear()
         breadcrumbOverlayScratch.clear()
         cameraMarkers.clear()
+        alprCameraMarkers.clear()
         userMarkMarkers.clear()
         aircraftMarkers.clear()
         roadControlMarkers.clear()
         cameraMarkerPool.clear()
         cameraDirectionalBitmapCache.clear()
+        alprCameraMarkerPool.clear()
         userMarkMarkerPool.clear()
         userMarkBitmapCache.clear()
         aircraftMarkerPool.clear()
@@ -2075,16 +2200,20 @@ class CarMapOverlayRenderer {
         roadControlBitmapCache.clear()
         routeGeometryCleanCache.clear()
         lastCameraMapRef = null
+        lastAlprCameraMapRef = null
         lastUserMarkMapRef = null
         lastAircraftMapRef = null
         lastRoadControlMapRef = null
         lastCameraIconScale = Float.NaN
         lastCameraIconDensity = Float.NaN
+        lastAlprIconScale = Float.NaN
+        lastAlprIconDensity = Float.NaN
         deadReckoningGeoScratch.clear()
         deadReckoningGeoPool.clear()
         cachedDeadReckoningDashEffect = null
         cachedDeadReckoningDashDensity = Float.NaN
         visibleCamerasScratch.clear()
+        visibleAlprCamerasScratch.clear()
         activeRenderedRlcCameras.clear()
         lastRenderedRedLightCamEnabled = false
         visibleUserMarksScratch.clear()
@@ -2100,6 +2229,7 @@ class CarMapOverlayRenderer {
         lastDeadReckoningSig = null
         lastRouteSig = null
         lastCameraSig = null
+        lastAlprCameraSig = null
         lastUserMarkSig = null
         lastAircraftSig = null
         lastRoadControlSig = null

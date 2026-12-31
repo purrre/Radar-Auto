@@ -420,6 +420,7 @@ class RadarHudViewModel(application: Application) : AndroidViewModel(application
     val freeDriveLocationInfo = RadarAppState.freeDriveLocationInfo
     val trafficCameras = RadarAppState.trafficCameras
     val activeCameraAlert = RadarAppState.activeCameraAlert
+    val activeAlprCameraAlert = RadarAppState.activeAlprCameraAlert
     val trafficCameraDbStatus: StateFlow<com.example.state.TrafficCameraDbStatus> = RadarAppState.trafficCameraDbStatus
     val learnedRoadControls: StateFlow<List<com.example.state.LearnedRoadControl>> = RadarAppState.learnedRoadControls
     val upcomingRoadControls: StateFlow<List<com.example.state.UpcomingRoadControl>> = RadarAppState.upcomingRoadControls
@@ -3910,6 +3911,26 @@ class RadarHudViewModel(application: Application) : AndroidViewModel(application
 
     fun setRedLightCameraAlertsEnabled(enabled: Boolean) {
         saveSettings(settings.value.copy(redLightCameraAlertsEnabled = enabled))
+    }
+
+    fun setShowAlprCamerasEnabled(enabled: Boolean) {
+        saveSettings(settings.value.copy(showAlprCamerasEnabled = enabled))
+    }
+
+    fun setAlprCameraAlertsEnabled(enabled: Boolean) {
+        saveSettings(settings.value.copy(alprCameraAlertsEnabled = enabled))
+    }
+
+    fun setAlprCameraAlertRadiusMeters(radiusMeters: Int) {
+        saveSettings(
+            settings.value.copy(
+                alprCameraAlertRadiusMeters = RadarHudSettings.normalizeAlprCameraAlertRadiusMeters(radiusMeters)
+            )
+        )
+    }
+
+    fun setAlprCameraBeepEnabled(enabled: Boolean) {
+        saveSettings(settings.value.copy(alprCameraBeepEnabled = enabled))
     }
 
     fun confirmSaveGpsLossZone(label: String? = null) {

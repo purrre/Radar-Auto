@@ -4142,6 +4142,19 @@ internal class RadarNavSurfaceController(
                 createCircleDrawable(fillArgb, strokeArgb, sizePx)
             }
         )
+        val activeAlprCameras = if (screen.completedTripSummary != null) {
+            emptyList()
+        } else {
+            RadarAppState.alprCameras.value
+        }
+        val alprCamerasChanged = screen.overlayRenderer.renderAlprCameras(
+            map = map,
+            cameras = activeAlprCameras,
+            showAlprCamerasEnabled = currentSettings.showAlprCamerasEnabled,
+            hazardIconScale = hazardScale,
+            density = density,
+            carPoint = carPt
+        )
         val nextRenderedRlcSig = screen.overlayRenderer.computeActiveRenderedRlcSignature()
         val roadControlsChanged = if (prevRenderedRlcSig != nextRenderedRlcSig) {
             renderRoadControlMarkers(enforceLayerOrder = false)
@@ -4155,7 +4168,7 @@ internal class RadarNavSurfaceController(
             density = density,
             carPoint = carPt
         )
-        if (enforceLayerOrder && (camerasChanged || userMarksChanged || roadControlsChanged)) {
+        if (enforceLayerOrder && (camerasChanged || alprCamerasChanged || userMarksChanged || roadControlsChanged)) {
             screen.bringVehicleToFront(map)
             map.invalidate()
         }

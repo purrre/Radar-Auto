@@ -75,6 +75,7 @@ import com.example.auto.AutoViewportMetrics
 import com.example.auto.CarMapOverlayRenderer
 import com.example.auto.HeadingSmoother
 import com.example.auto.MapThemeResolver
+import com.example.overlays.AlprCameraMarkerDrawables
 import com.example.overlays.BanditAvatarRenderState
 import com.example.overlays.ProximityRingStyle
 import com.example.overlays.TomTomVectorLabelOverlay
@@ -92,6 +93,7 @@ import com.example.service.VoiceAlertPolicy
 import com.example.service.WzSabreBannerManager
 import java.util.WeakHashMap
 import com.example.state.AaVehicleDisplayConfig
+import com.example.state.AlprCamera
 import com.example.state.AmbientWeatherSnapshot
 import com.example.state.DeadReckoningState
 import com.example.state.DetectorGpsPoi
@@ -757,11 +759,30 @@ internal const val MAX_ROAD_CONTROL_MARKER_POOL_SIZE = 32
 internal const val MAX_ROAD_CONTROL_DRAWABLE_CACHE_SIZE = 32
 internal const val MAX_PHONE_CAMERA_MARKER_POOL_SIZE = 32
 internal const val MAX_PHONE_CAMERA_DRAWABLE_CACHE_SIZE = 32
+internal const val MAX_PHONE_ALPR_CAMERA_MARKER_POOL_SIZE = 48
 internal const val PHONE_CAMERA_SABRE_DEDUP_RADIUS_METERS: Double =
     TrafficCameraRepository.PROMOTED_RLC_MERGE_RADIUS_METERS // 45.0 m
 internal const val MAX_SABRE_MARKER_POOL_SIZE = 64
 internal const val MAX_SABRE_DRAWABLE_CACHE_SIZE = 64
 internal const val PHONE_ROAD_CONTROL_BASE_DP = 28f
+
+/** Pure-JVM bounded nearest-first ALPR marker selection for the phone map. */
+internal fun resolvePhoneRenderableAlprCameras(
+    alprCameras: List<AlprCamera>,
+    showAlprCamerasEnabled: Boolean,
+    carPoint: LatLngPoint? = null,
+    maxCount: Int = MAX_PHONE_ALPR_CAMERA_MARKER_POOL_SIZE
+): List<AlprCamera> {
+    if (!showAlprCamerasEnabled || maxCount <= 0) return emptyList()
+    val valid = alprCameras.filter {
+        it.id.isNotBlank() && it.lat.isFinite() && it.lng.isFinite() &&
+            abs(it.lat) <= 90.0 && abs(it.lng) <= 180.0
+    }
+    if (valid.size <= maxCount || carPoint == null) return valid.take(maxCount)
+    return valid.sortedBy { cam ->
+        AheadFilter.haversineMeters(carPoint, LatLngPoint(cam.lat, cam.lng))
+    }.take(maxCount)
+}
 
 /**
  * Pure-JVM helper returning `true` when an unverified [TrafficCamera] (`mrcdVerified == false`)
@@ -1908,6 +1929,79 @@ internal class PooledPhoneCameraLayerState {
     }
 }
 
+internal class PooledPhoneAlprCameraLayerState {
+    val pool = ArrayList<Marker>(MAX_PHONE_ALPR_CAMERA_MARKER_POOL_SIZE)
+    val drawableCache = LinkedHashMap<Int, Drawable>(8, 0.75f, true)
+    val visibleCamerasScratch = ArrayList<AlprCamera>(MAX_PHONE_ALPR_CAMERA_MARKER_POOL_SIZE)
+    var activeCount: Int = 0
+    var lastSignature: Int? = null
+
+    fun acquireMarker(index: Int, mapView: MapView): Marker {
+        if (index < pool.size) return pool[index]
+        val created = Marker(mapView).apply {
+            setInfoWindow(null)
+            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+            isFlat = false
+            rotation = ProximityRingStyle.ICON_ROTATE_DEG
+        }
+        pool.add(created)
+        return created
+    }
+
+    fun getOrCreateDrawable(sizePx: Int, factory: () -> Drawable): Drawable {
+        drawableCache[sizePx]?.let { return it }
+        val created = factory()
+        drawableCache[sizePx] = created
+        while (drawableCache.size > 8) {
+            val eldest = drawableCache.keys.firstOrNull() ?: break
+            drawableCache.remove(eldest)
+        }
+        return created
+    }
+
+    fun lastAttachedIndex(overlays: List<Overlay>): Int {
+        var latest = -1
+        for (i in 0 until minOf(activeCount, pool.size)) {
+            val idx = overlays.indexOf(pool[i])
+            if (idx > latest) latest = idx
+        }
+        return latest
+    }
+
+    fun areAllActiveAttached(overlays: List<Overlay>): Boolean {
+        for (i in 0 until activeCount) {
+            if (i >= pool.size || !overlays.contains(pool[i])) return false
+        }
+        return true
+    }
+
+    fun areAllActiveWithinRange(overlays: List<Overlay>, minFloor: Int, maxCeiling: Int): Boolean {
+        for (i in 0 until activeCount) {
+            if (i >= pool.size) return false
+            val idx = overlays.indexOf(pool[i])
+            if (idx < minFloor || idx >= maxCeiling) return false
+        }
+        return true
+    }
+
+    fun dispose(mapView: MapView) {
+        val overlays = mapView.overlays
+        for (i in 0 until pool.size) {
+            val marker = pool[i]
+            runCatching { marker.closeInfoWindow() }
+            marker.setOnMarkerClickListener(null)
+            marker.setInfoWindow(null)
+            marker.relatedObject = null
+            overlays.remove(marker)
+        }
+        pool.clear()
+        drawableCache.clear()
+        visibleCamerasScratch.clear()
+        activeCount = 0
+        lastSignature = null
+    }
+}
+
 private fun isRouteCalloutPill(overlay: Overlay): Boolean =
     overlay is Marker && !overlay.title.isNullOrBlank()
 
@@ -2060,6 +2154,7 @@ internal fun RouteOverviewMapCanvas(
     val dismissedSabreAlertIds by RadarAppState.dismissedSabreAlertIds.collectAsStateWithLifecycle()
     val upcomingRoadControls by RadarAppState.upcomingRoadControls.collectAsStateWithLifecycle()
     val trafficCameras by RadarAppState.trafficCameras.collectAsStateWithLifecycle()
+    val alprCameras by RadarAppState.alprCameras.collectAsStateWithLifecycle()
     val promotedRlcCameras by RadarAppState.promotedRlcCameras.collectAsStateWithLifecycle()
     val detectorGpsPois by RadarAppState.detectorGpsPois.collectAsStateWithLifecycle()
     val activeVehicleProfile by RadarAppState.activeVehicleProfile.collectAsStateWithLifecycle()
@@ -2155,6 +2250,7 @@ internal fun RouteOverviewMapCanvas(
     val sabrePoolState = remember { PooledSabreLayerState() }
     val roadControlPoolState = remember { PooledRoadControlLayerState() }
     val cameraPoolState = remember { PooledPhoneCameraLayerState() }
+    val alprCameraPoolState = remember { PooledPhoneAlprCameraLayerState() }
     val cameraMergeMemo = remember { PhoneCameraMergeMemo() }
     val carAvatarCacheState = remember { PhoneCarAvatarRenderCacheState() }
     var carMarker by remember { mutableStateOf<Marker?>(null) }
@@ -2479,6 +2575,7 @@ internal fun RouteOverviewMapCanvas(
             roadControlPoolState.dispose(mapView)
             sabrePoolState.dispose(mapView)
             cameraPoolState.dispose(mapView)
+            alprCameraPoolState.dispose(mapView)
             cameraMergeMemo.clear()
             labelsTileOverlay?.let { existing ->
                 runCatching { existing.onDetach(mapView) }
@@ -4137,6 +4234,178 @@ internal fun RouteOverviewMapCanvas(
         }
 
         cameraPoolState.activeCount = visibleCameras.size
+        if (overlaysMutated || previousActiveCount != visibleCameras.size) {
+            mapView.invalidate()
+        }
+    }
+
+    // Render the bounded DeFlock/OpenStreetMap ALPR privacy-awareness layer as compact teal
+    // license-plate badges below enforcement-camera markers (so speed/RLC icons keep priority),
+    // but above road controls, Sabre alerts, routes, and base tiles.
+    LaunchedEffect(
+        mapView,
+        settings.showAlprCamerasEnabled,
+        alprCameras,
+        activeHazardIconScale,
+        currentLocation?.latitude,
+        currentLocation?.longitude,
+        shouldKeepMapActive
+    ) {
+        if (!shouldKeepMapActive) return@LaunchedEffect
+        val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
+        val densityBucket = (density * 100f).roundToInt()
+        val normalizedScale = WzSabreMarkerDrawables.normalizeHazardIconScale(activeHazardIconScale)
+        val sizeDp = AlprCameraMarkerDrawables.recommendedAlprCameraSizeDp(normalizedScale)
+        val sizePx = AlprCameraMarkerDrawables.recommendedAlprCameraSizePx(normalizedScale, density)
+        val carPoint = currentLocation?.let { LatLngPoint(it.latitude, it.longitude) }
+
+        val visibleCameras = alprCameraPoolState.visibleCamerasScratch
+        visibleCameras.clear()
+        visibleCameras.addAll(
+            resolvePhoneRenderableAlprCameras(
+                alprCameras = alprCameras,
+                showAlprCamerasEnabled = settings.showAlprCamerasEnabled,
+                carPoint = carPoint,
+                maxCount = MAX_PHONE_ALPR_CAMERA_MARKER_POOL_SIZE
+            )
+        )
+
+        var nextSig = if (settings.showAlprCamerasEnabled) 1 else 0
+        nextSig = 31 * nextSig + densityBucket
+        nextSig = 31 * nextSig + sizePx
+        nextSig = 31 * nextSig + visibleCameras.size
+        for (i in 0 until visibleCameras.size) {
+            val cam = visibleCameras[i]
+            nextSig = 31 * nextSig + cam.id.hashCode()
+            nextSig = 31 * nextSig + (cam.lat * 100_000.0).roundToInt()
+            nextSig = 31 * nextSig + (cam.lng * 100_000.0).roundToInt()
+            nextSig = 31 * nextSig + cam.manufacturer.hashCode()
+        }
+
+        val overlays = mapView.overlays
+        val afterBreadcrumbsFloor = breadcrumbOverlays.lastOrNull()
+            ?.let { overlays.indexOf(it) + 1 }
+            ?.coerceAtLeast(0)
+            ?: 0
+        val afterLabelsFloor = maxOf(
+            labelsTileOverlay?.let { overlays.indexOf(it) + 1 }?.coerceAtLeast(0) ?: 0,
+            afterBreadcrumbsFloor
+        )
+        val afterRoutePolylinesFloor = findAfterRoutePolylinesFloor(
+            overlays = overlays,
+            routeOverlays = routeOverlays,
+            baseFloor = afterLabelsFloor
+        )
+        val afterRoadControls = (roadControlPoolState.lastAttachedIndex(overlays) + 1)
+            .coerceAtLeast(afterRoutePolylinesFloor)
+        var afterSabreFloor = (sabrePoolState.lastAttachedIndex(overlays) + 1)
+            .coerceAtLeast(afterRoadControls)
+        val firstEnforcementCameraIdx = cameraPoolState.firstAttachedIndex(overlays)
+        val upperCeiling = if (firstEnforcementCameraIdx >= 0) {
+            firstEnforcementCameraIdx
+        } else {
+            findPhoneCameraInsertCeiling(
+                overlays = overlays,
+                routeOverlays = routeOverlays,
+                parkedPinMarker = parkedPinMarker,
+                carMarker = carMarker
+            )
+        }
+        var insertCeiling = upperCeiling.coerceAtLeast(afterSabreFloor)
+
+        if (alprCameraPoolState.lastSignature == nextSig &&
+            alprCameraPoolState.activeCount == visibleCameras.size &&
+            alprCameraPoolState.areAllActiveAttached(overlays) &&
+            alprCameraPoolState.areAllActiveWithinRange(overlays, afterSabreFloor, insertCeiling)
+        ) {
+            return@LaunchedEffect
+        }
+        val previousActiveCount = alprCameraPoolState.activeCount
+        alprCameraPoolState.lastSignature = nextSig
+
+        var overlaysMutated = false
+        for (i in visibleCameras.size until alprCameraPoolState.pool.size) {
+            val unused = alprCameraPoolState.pool[i]
+            if (overlays.remove(unused)) {
+                runCatching { unused.closeInfoWindow() }
+                overlaysMutated = true
+            }
+        }
+        val refreshedRouteFloor = findAfterRoutePolylinesFloor(
+            overlays = overlays,
+            routeOverlays = routeOverlays,
+            baseFloor = maxOf(
+                labelsTileOverlay?.let { overlays.indexOf(it) + 1 }?.coerceAtLeast(0) ?: 0,
+                breadcrumbOverlays.lastOrNull()?.let { overlays.indexOf(it) + 1 }?.coerceAtLeast(0) ?: 0
+            )
+        )
+        val refreshedAfterRoadControls = (roadControlPoolState.lastAttachedIndex(overlays) + 1)
+            .coerceAtLeast(refreshedRouteFloor)
+        afterSabreFloor = (sabrePoolState.lastAttachedIndex(overlays) + 1)
+            .coerceAtLeast(refreshedAfterRoadControls)
+        val refreshedFirstCameraIdx = cameraPoolState.firstAttachedIndex(overlays)
+        val refreshedUpperCeiling = if (refreshedFirstCameraIdx >= 0) {
+            refreshedFirstCameraIdx
+        } else {
+            findPhoneCameraInsertCeiling(
+                overlays = overlays,
+                routeOverlays = routeOverlays,
+                parkedPinMarker = parkedPinMarker,
+                carMarker = carMarker
+            )
+        }
+        insertCeiling = refreshedUpperCeiling.coerceAtLeast(afterSabreFloor)
+
+        for (i in 0 until visibleCameras.size) {
+            val cam = visibleCameras[i]
+            val marker = alprCameraPoolState.acquireMarker(i, mapView)
+            val existingPos = marker.position
+            if (existingPos == null) {
+                marker.position = GeoPoint(cam.lat, cam.lng)
+            } else if (existingPos.latitude != cam.lat || existingPos.longitude != cam.lng) {
+                existingPos.setCoords(cam.lat, cam.lng)
+            }
+            marker.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+            marker.isFlat = false
+            marker.rotation = ProximityRingStyle.ICON_ROTATE_DEG
+            marker.alpha = 0.86f
+            marker.title = "ALPR Camera"
+            val manufacturerPart = cam.manufacturer.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+            val operatorPart = cam.operatorName.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+            marker.snippet = "OSM/DeFlock privacy layer$manufacturerPart$operatorPart"
+
+            if (marker.relatedObject != sizePx) {
+                marker.icon = alprCameraPoolState.getOrCreateDrawable(sizePx) {
+                    AlprCameraMarkerDrawables.createAlprCameraMarkerDrawable(
+                        context = context,
+                        sizeDp = sizeDp,
+                        density = density
+                    )
+                }
+                marker.relatedObject = sizePx
+            }
+
+            val currentIdx = overlays.indexOf(marker)
+            if (currentIdx < 0) {
+                overlays.add(insertCeiling.coerceIn(afterSabreFloor, overlays.size), marker)
+                insertCeiling++
+            } else if (currentIdx < afterSabreFloor || currentIdx >= insertCeiling) {
+                overlays.removeAt(currentIdx)
+                if (currentIdx < afterSabreFloor) {
+                    afterSabreFloor = (afterSabreFloor - 1).coerceAtLeast(0)
+                }
+                val adjustedCeiling = if (currentIdx < insertCeiling) {
+                    (insertCeiling - 1).coerceAtLeast(afterSabreFloor)
+                } else {
+                    insertCeiling
+                }
+                overlays.add(adjustedCeiling.coerceIn(afterSabreFloor, overlays.size), marker)
+                insertCeiling = adjustedCeiling + 1
+            }
+            overlaysMutated = true
+        }
+
+        alprCameraPoolState.activeCount = visibleCameras.size
         if (overlaysMutated || previousActiveCount != visibleCameras.size) {
             mapView.invalidate()
         }
