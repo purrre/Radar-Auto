@@ -122,7 +122,14 @@ class MapTileCacheTest {
 
         val satSource = testSource("TomTomSatelliteMain")
         val trafficSource = testSource("TomTomOrbisTrafficFlowDark")
-        val sampleBytes = ByteArray(16_384) { 42 }
+        val sampleBytes = ByteArray(16_384) { 42 }.apply {
+            // PNG magic is sufficient for transport-level validation; the fake filesystem
+            // delegate intentionally does not exercise Android bitmap decoding.
+            this[0] = 0x89.toByte()
+            this[1] = 0x50
+            this[2] = 0x4E
+            this[3] = 0x47
+        }
 
         // Save static satellite tile with a short 1-hour server expiration -> writer overrides to 21 full days
         assertTrue(
@@ -133,6 +140,17 @@ class MapTileCacheTest {
             nowMs + MapTileCachePolicy.STATIC_TILE_TTL_MS,
             writer.getExpirationTimestamp(satSource, 1001L)
         )
+
+        // Corrupt/non-image payloads are rejected before they can poison the durable disk cache.
+        assertFalse(
+            writer.saveFile(
+                satSource,
+                3003L,
+                ByteArrayInputStream(ByteArray(256) { 0x5A }),
+                null
+            )
+        )
+        assertFalse(fakeDelegate.exists(satSource, 3003L))
 
         // Save live traffic tile -> writer enforces 3-minute TTL
         assertTrue(
