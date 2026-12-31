@@ -594,6 +594,10 @@ class UnidenR8BleManager(
     private val discoveredDevices = ConcurrentHashMap<String, BluetoothDevice>()
     private val discoveredServiceUuids = ConcurrentHashMap<String, List<UUID>>()
     private val scannedEntries = ConcurrentHashMap<String, ScannedBleDevice>()
+    private val scanListPublishLock = Any()
+    private var scanListPublishJob: Job? = null
+    private var scanListPublishPending: Boolean = false
+    private var lastScanListPublishedAtMs: Long = 0L
 
     /**
      * Pre-GATT routing interceptor invoked before opening Uniden GATT characteristics.
@@ -1069,6 +1073,7 @@ class UnidenR8BleManager(
         }
 
         passiveScanAttemptedThisWindow = true
+        resetScanListPublisher()
         scannedEntries.clear()
         RadarAppState.updateScannedBleDevices(emptyList())
 
@@ -1293,6 +1298,7 @@ class UnidenR8BleManager(
             return
         }
 
+        resetScanListPublisher()
         scannedEntries.clear()
         RadarAppState.updateScannedBleDevices(emptyList())
 
@@ -1388,6 +1394,7 @@ class UnidenR8BleManager(
         // Always invoke stopScan even if local isScanning == false so stale Android BLE
         // scanner registrations (which cause SCAN_FAILED_ALREADY_STARTED / code 1) are cleared.
         runCatching { bleScanner?.stopScan(leScanCallback) }
+        flushScanListPublicationForStop()
         val wasScanning = isScanning
         isScanning = false
         activeScanIsUnfiltered = false
@@ -1478,13 +1485,98 @@ class UnidenR8BleManager(
         }
     }
 
+    private fun resetScanListPublisher() {
+        synchronized(scanListPublishLock) {
+            scanListPublishJob?.cancel()
+            scanListPublishJob = null
+            scanListPublishPending = false
+            lastScanListPublishedAtMs = 0L
+        }
+    }
+
+    private fun publishScannedEntriesSnapshot() {
+        val sorted = scannedEntries.values.sortedWith(
+            compareByDescending<ScannedBleDevice> { it.likelyUnidenR8 }
+                .thenByDescending { it.isBonded }
+                .thenByDescending { it.rssi }
+        )
+        RadarAppState.updateScannedBleDevices(sorted)
+    }
+
+    private fun publishScanListAfterEntryUpdate(
+        previous: ScannedBleDevice?,
+        next: ScannedBleDevice
+    ) {
+        val nowMs = System.currentTimeMillis()
+        val publishImmediately = PerfBleScanPublishPolicy.requiresImmediatePublish(previous, next)
+        var publishNow = false
+        synchronized(scanListPublishLock) {
+            val delayMs = PerfBleScanPublishPolicy.computeCoalescedDelayMs(
+                nowMs = nowMs,
+                lastPublishedAtMs = lastScanListPublishedAtMs
+            )
+            if (publishImmediately || delayMs == 0L) {
+                scanListPublishJob?.cancel()
+                scanListPublishJob = null
+                scanListPublishPending = false
+                lastScanListPublishedAtMs = nowMs
+                publishNow = true
+            } else {
+                scanListPublishPending = true
+                if (scanListPublishJob?.isActive != true) {
+                    scanListPublishJob = scope.launch {
+                        delay(delayMs)
+                        flushCoalescedScanListPublication()
+                    }
+                }
+            }
+        }
+        if (publishNow) {
+            publishScannedEntriesSnapshot()
+        }
+    }
+
+    private fun flushCoalescedScanListPublication() {
+        val shouldPublish = synchronized(scanListPublishLock) {
+            scanListPublishJob = null
+            if (!scanListPublishPending) {
+                false
+            } else {
+                scanListPublishPending = false
+                lastScanListPublishedAtMs = System.currentTimeMillis()
+                true
+            }
+        }
+        if (shouldPublish) {
+            publishScannedEntriesSnapshot()
+        }
+    }
+
+    private fun flushScanListPublicationForStop() {
+        val shouldPublish = synchronized(scanListPublishLock) {
+            scanListPublishJob?.cancel()
+            scanListPublishJob = null
+            if (!scanListPublishPending) {
+                false
+            } else {
+                scanListPublishPending = false
+                lastScanListPublishedAtMs = System.currentTimeMillis()
+                true
+            }
+        }
+        if (shouldPublish) {
+            publishScannedEntriesSnapshot()
+        }
+    }
+
     @SuppressLint("MissingPermission")
     private fun processScanResult(result: ScanResult) {
         val device = result.device ?: return
         val address = device.address ?: return
         val recordName = result.scanRecord?.deviceName?.trim()?.takeIf { it.isNotBlank() }
         val cachedDeviceName = runCatching { device.name }.getOrNull()?.trim()?.takeIf { it.isNotBlank() }
-        val previousEntryName = scannedEntries[address]?.name?.trim()?.takeIf {
+        val previousScanEntry = scannedEntries[address]
+        val previousEntryName = previousScanEntry?.name?.trim()?.takeIf {
             it.isNotBlank() && it != "Radar Detector" && it != "Valentine One V1 Gen2"
         }
         val deviceName = recordName ?: cachedDeviceName ?: previousEntryName ?: ""
@@ -1571,20 +1663,15 @@ class UnidenR8BleManager(
         val isBonded = runCatching { device.bondState == BluetoothDevice.BOND_BONDED }.getOrDefault(false)
 
         discoveredDevices[address] = device
-        scannedEntries[address] = ScannedBleDevice(
+        val nextScanEntry = ScannedBleDevice(
             name = displayName,
             address = address,
             rssi = result.rssi,
             likelyUnidenR8 = likelyKnownDetector,
             isBonded = isBonded
         )
-
-        val sorted = scannedEntries.values.sortedWith(
-            compareByDescending<ScannedBleDevice> { it.likelyUnidenR8 }
-                .thenByDescending { it.isBonded }
-                .thenByDescending { it.rssi }
-        )
-        RadarAppState.updateScannedBleDevices(sorted)
+        scannedEntries[address] = nextScanEntry
+        publishScanListAfterEntryUpdate(previousScanEntry, nextScanEntry)
 
         // Auto-attach only when matching the selected adapter family and honoring explicit preferred MAC
         val currentConn = RadarAppState.unidenConnectionState.value
