@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.overlays.AlprCameraMarkerDrawables
 import com.example.phone.computePhoneRouteOverlaySignature
 import com.example.state.DriverMode
 import com.example.state.DriverModeSilo
@@ -152,6 +153,54 @@ class FullUiThemeSystemTest {
         assertFalse(resolved.isFullUiThemeActive)
         assertFalse(resolved.isCustomOrNonDefaultActive)
         assertEquals(0xFF00E5FF.toInt(), resolved.routeColorArgb)
+    }
+
+    @Test
+    fun `ALPR marker palette follows full themes while OG and Bandit keep legacy teal`() {
+        val ogResolved = RuntimeThemeResolver.resolve(
+            driverMode = DriverMode.ENTHUSIAST,
+            banditModeEnabled = false,
+            themeState = CockpitThemeState(),
+            pitWallPreferences = PitWallPreferences(),
+            fullUiTheme = FullUiTheme.OG
+        )
+        assertEquals(
+            AlprCameraMarkerDrawables.DEFAULT_PALETTE,
+            AlprCameraMarkerDrawables.paletteForRuntimeTheme(ogResolved)
+        )
+
+        FullUiTheme.entries.filter { it != FullUiTheme.OG }.forEach { theme ->
+            val resolved = RuntimeThemeResolver.resolve(
+                driverMode = DriverMode.ENTHUSIAST,
+                banditModeEnabled = false,
+                themeState = CockpitThemeState(),
+                pitWallPreferences = PitWallPreferences(),
+                fullUiTheme = theme
+            )
+            val palette = AlprCameraMarkerDrawables.paletteForRuntimeTheme(resolved)
+            assertEquals(FullUiThemeCatalog.runtimeTokens(theme).accentArgb, palette.accentArgb)
+            assertEquals(
+                FullUiThemeCatalog.tokens(theme, isDark = false).accentContainerArgb,
+                palette.plateFillArgb
+            )
+            assertEquals(
+                FullUiThemeCatalog.tokens(theme, isDark = false).onAccentContainerArgb,
+                palette.plateTextArgb
+            )
+            assertEquals(AlprCameraMarkerDrawables.DARK_CONTRAST_ARGB, palette.haloArgb)
+        }
+
+        val banditResolved = RuntimeThemeResolver.resolve(
+            driverMode = DriverMode.ENTHUSIAST,
+            banditModeEnabled = true,
+            themeState = CockpitThemeState(),
+            pitWallPreferences = PitWallPreferences(),
+            fullUiTheme = FullUiTheme.SIGNATURE
+        )
+        assertEquals(
+            AlprCameraMarkerDrawables.DEFAULT_PALETTE,
+            AlprCameraMarkerDrawables.paletteForRuntimeTheme(banditResolved)
+        )
     }
 
     @Test

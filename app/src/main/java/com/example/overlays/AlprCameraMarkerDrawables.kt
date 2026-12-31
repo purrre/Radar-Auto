@@ -3,18 +3,20 @@ package com.example.overlays
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import com.example.theme.FullUiThemeCatalog
+import com.example.theme.ResolvedRuntimeTheme
 import kotlin.math.roundToInt
 
 /**
- * Compact teal ALPR privacy-awareness marker shared by the phone and Android Auto OSMDroid maps.
- * The license-plate glyph and teal/dark-navy palette are deliberately distinct from enforcement
- * camera violet/crimson/amber markers and subordinate in size to active hazard icons.
+ * Compact ALPR privacy-awareness marker shared by the phone and Android Auto OSMDroid maps.
+ * The license-plate glyph stays deliberately distinct from enforcement-camera violet/crimson/amber
+ * markers and subordinate in size to active hazard icons. OG keeps the original teal identity;
+ * full-UI themes use their accent/container tokens while retaining the same dark contrast halo.
  */
 object AlprCameraMarkerDrawables {
     const val TEAL_ACCENT_ARGB: Int = 0xFF14B8A6.toInt()
@@ -22,9 +24,44 @@ object AlprCameraMarkerDrawables {
     const val PLATE_FILL_ARGB: Int = 0xFFE6FFFA.toInt()
     private const val MAX_CACHE_ENTRIES = 24
 
-    private data class CacheKey(val sizePx: Int)
+    data class Palette(
+        val accentArgb: Int,
+        val plateFillArgb: Int,
+        val plateTextArgb: Int,
+        val haloArgb: Int
+    )
 
-    private val bitmapCache = LinkedHashMap<CacheKey, Bitmap>(MAX_CACHE_ENTRIES, 0.75f, true)
+    data class StyleKey(
+        val sizePx: Int,
+        val palette: Palette
+    )
+
+    val DEFAULT_PALETTE = Palette(
+        accentArgb = TEAL_ACCENT_ARGB,
+        plateFillArgb = PLATE_FILL_ARGB,
+        plateTextArgb = DARK_CONTRAST_ARGB,
+        haloArgb = DARK_CONTRAST_ARGB
+    )
+
+    private val bitmapCache = LinkedHashMap<StyleKey, Bitmap>(MAX_CACHE_ENTRIES, 0.75f, true)
+
+    /**
+     * Resolves the map-marker palette for a full-UI theme without letting alert/safety colors leak
+     * into this privacy layer. Bright runtime accents form the ring; light accent containers keep the
+     * plate legible over both dark themed vector tiles and satellite imagery. OG and Bandit preserve
+     * the legacy teal marker exactly.
+     */
+    fun paletteForRuntimeTheme(runtimeTheme: ResolvedRuntimeTheme): Palette {
+        if (!runtimeTheme.isFullUiThemeActive) return DEFAULT_PALETTE
+        val accentTokens = FullUiThemeCatalog.runtimeTokens(runtimeTheme.fullUiTheme)
+        val plateTokens = FullUiThemeCatalog.tokens(runtimeTheme.fullUiTheme, isDark = false)
+        return Palette(
+            accentArgb = accentTokens.accentArgb,
+            plateFillArgb = plateTokens.accentContainerArgb,
+            plateTextArgb = plateTokens.onAccentContainerArgb,
+            haloArgb = DARK_CONTRAST_ARGB
+        )
+    }
 
     fun recommendedAlprCameraSizeDp(
         hazardIconScale: Float = WzSabreMarkerDrawables.DEFAULT_HAZARD_ICON_SCALE
@@ -44,15 +81,19 @@ object AlprCameraMarkerDrawables {
     fun createAlprCameraMarkerDrawable(
         context: Context,
         sizeDp: Float,
-        density: Float = context.resources.displayMetrics.density.coerceAtLeast(1f)
+        density: Float = context.resources.displayMetrics.density.coerceAtLeast(1f),
+        palette: Palette = DEFAULT_PALETTE
     ): Drawable {
         val sizePx = (sizeDp * density).roundToInt().coerceIn(24, 180)
-        return BitmapDrawable(context.resources, createAlprCameraBitmap(sizePx))
+        return BitmapDrawable(context.resources, createAlprCameraBitmap(sizePx, palette))
     }
 
-    fun createAlprCameraBitmap(sizePx: Int): Bitmap {
+    fun createAlprCameraBitmap(
+        sizePx: Int,
+        palette: Palette = DEFAULT_PALETTE
+    ): Bitmap {
         val safeSize = sizePx.coerceIn(24, 180)
-        val key = CacheKey(safeSize)
+        val key = StyleKey(safeSize, palette)
         synchronized(bitmapCache) {
             bitmapCache[key]?.takeIf { !it.isRecycled }?.let { return it }
         }
@@ -62,13 +103,13 @@ object AlprCameraMarkerDrawables {
 
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         paint.style = Paint.Style.FILL
-        paint.color = DARK_CONTRAST_ARGB
+        paint.color = palette.haloArgb
         canvas.drawCircle(c, c, safeSize * 0.49f, paint)
 
-        paint.color = TEAL_ACCENT_ARGB
+        paint.color = palette.accentArgb
         canvas.drawCircle(c, c, safeSize * 0.425f, paint)
 
-        paint.color = DARK_CONTRAST_ARGB
+        paint.color = palette.haloArgb
         canvas.drawCircle(c, c, safeSize * 0.335f, paint)
 
         val plateWidth = safeSize * 0.62f
@@ -79,16 +120,16 @@ object AlprCameraMarkerDrawables {
             c + plateWidth / 2f,
             c + plateHeight / 2f
         )
-        paint.color = PLATE_FILL_ARGB
+        paint.color = palette.plateFillArgb
         canvas.drawRoundRect(plateRect, safeSize * 0.055f, safeSize * 0.055f, paint)
 
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = (safeSize * 0.025f).coerceAtLeast(1f)
-        paint.color = TEAL_ACCENT_ARGB
+        paint.color = palette.accentArgb
         canvas.drawRoundRect(plateRect, safeSize * 0.055f, safeSize * 0.055f, paint)
 
         paint.style = Paint.Style.FILL
-        paint.color = DARK_CONTRAST_ARGB
+        paint.color = palette.plateTextArgb
         paint.textAlign = Paint.Align.CENTER
         paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         paint.textSize = safeSize * 0.145f
@@ -97,7 +138,7 @@ object AlprCameraMarkerDrawables {
 
         paint.typeface = Typeface.DEFAULT
         paint.style = Paint.Style.FILL
-        paint.color = Color.argb(210, 20, 184, 166)
+        paint.color = (210 shl 24) or (palette.accentArgb and 0x00FFFFFF)
         canvas.drawCircle(c + safeSize * 0.275f, c - safeSize * 0.275f, safeSize * 0.055f, paint)
 
         synchronized(bitmapCache) {

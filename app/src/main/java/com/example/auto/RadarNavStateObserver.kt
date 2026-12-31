@@ -56,6 +56,7 @@ internal class RadarNavStateObserver(
         val speedCameraAlertsEnabled: Boolean,
         val redLightCameraAlertsEnabled: Boolean,
         val showAlprCamerasEnabled: Boolean,
+        val fullUiTheme: FullUiTheme,
         val showRoadControlsEnabled: Boolean = false
     )
 
@@ -261,6 +262,7 @@ internal class RadarNavStateObserver(
                     speedCameraAlertsEnabled = updated.speedCameraAlertsEnabled,
                     redLightCameraAlertsEnabled = updated.redLightCameraAlertsEnabled,
                     showAlprCamerasEnabled = updated.showAlprCamerasEnabled,
+                    fullUiTheme = updated.fullUiTheme,
                     showRoadControlsEnabled = updated.showRoadControlsEnabled
                 )
                 if (overlayKey != lastOverlaySettingsKey) {
@@ -411,6 +413,7 @@ internal class RadarNavStateObserver(
                     screen.hudBinder.updateDrivingSessionOverlay()
                     screen.hudBinder.updateHudOverlay()
                     screen.surfaceController.renderRouteCorridor()
+                    screen.surfaceController.renderTrafficCameras()
                     screen.surfaceController.refreshVehicleMarkerHeadlights()
                 }
         }

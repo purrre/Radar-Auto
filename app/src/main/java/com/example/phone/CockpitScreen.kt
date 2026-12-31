@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.text.format.DateFormat
 import com.example.R
+import com.example.overlays.AlprCameraMarkerDrawables
 import com.example.service.EtaStabilizer
 import com.example.state.ActiveThreatResolver
 import com.example.state.DriverMode
@@ -723,11 +724,26 @@ private fun CockpitActiveCameraBannerSlot(viewModel: RadarHudViewModel) {
     val alert by viewModel.activeCameraAlert.collectAsStateWithLifecycle()
     val alprAlert by viewModel.activeAlprCameraAlert.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val driverMode by viewModel.driverMode.collectAsStateWithLifecycle()
+    val banditModeEnabled by viewModel.banditModeEnabled.collectAsStateWithLifecycle()
+    val cockpitThemeState by viewModel.cockpitThemeState.collectAsStateWithLifecycle()
+    val pitWallPreferences by viewModel.pitWallPreferences.collectAsStateWithLifecycle()
+    val runtimeTheme = remember(driverMode, banditModeEnabled, cockpitThemeState, pitWallPreferences, settings.fullUiTheme) {
+        com.example.theme.RuntimeThemeResolver.resolve(
+            driverMode = driverMode,
+            banditModeEnabled = banditModeEnabled,
+            themeState = cockpitThemeState,
+            pitWallPreferences = pitWallPreferences,
+            fullUiTheme = settings.fullUiTheme
+        )
+    }
+    val alprAccent = remember(runtimeTheme.isFullUiThemeActive, settings.fullUiTheme) {
+        Color(AlprCameraMarkerDrawables.paletteForRuntimeTheme(runtimeTheme).accentArgb)
+    }
     val camAlert = alert
 
     if (camAlert == null) {
         val alpr = alprAlert ?: return
-        val alprTeal = Color(0xFF14B8A6)
         val distanceText = if (settings.useMetricUnits) {
             if (alpr.distanceMeters < 1000.0) {
                 "${alpr.distanceMeters.roundToInt()} m"
@@ -746,8 +762,8 @@ private fun CockpitActiveCameraBannerSlot(viewModel: RadarHudViewModel) {
             ?: alpr.camera.operatorName.takeIf { it.isNotBlank() }
             ?: "License-plate reader"
         Card(
-            colors = CardDefaults.cardColors(containerColor = alprTeal.copy(alpha = 0.16f)),
-            border = BorderStroke(1.2.dp, alprTeal),
+            colors = CardDefaults.cardColors(containerColor = alprAccent.copy(alpha = 0.16f)),
+            border = BorderStroke(1.2.dp, alprAccent),
             shape = RoundedCornerShape(colors.cardCornerRadius),
             modifier = Modifier
                 .fillMaxWidth()
@@ -763,7 +779,7 @@ private fun CockpitActiveCameraBannerSlot(viewModel: RadarHudViewModel) {
                 Icon(
                     imageVector = Icons.Filled.CameraAlt,
                     contentDescription = null,
-                    tint = alprTeal,
+                    tint = alprAccent,
                     modifier = Modifier.size(22.dp)
                 )
                 Column(modifier = Modifier.weight(1f)) {

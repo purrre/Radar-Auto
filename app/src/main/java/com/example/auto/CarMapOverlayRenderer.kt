@@ -152,6 +152,7 @@ class CarMapOverlayRenderer {
     private val alprCameraMarkerPool = HashMap<String, Marker>(48)
     private var lastAlprIconScale: Float = Float.NaN
     private var lastAlprIconDensity: Float = Float.NaN
+    private var lastAlprIconPalette: AlprCameraMarkerDrawables.Palette? = null
 
     private val visibleUserMarksScratch = ArrayList<DetectorGpsPoi>(48)
     private var lastUserMarkMapRef: WeakReference<MapView>? = null
@@ -1539,9 +1540,10 @@ class CarMapOverlayRenderer {
     }
 
     /**
-     * Renders the bounded DeFlock/OpenStreetMap ALPR privacy layer as compact teal license-plate
-     * badges. ALPR markers are deliberately independent from enforcement-camera semantics and are
-     * nearest-first capped at 48 so dense urban deployments cannot overwhelm the driving map.
+     * Renders the bounded DeFlock/OpenStreetMap ALPR privacy layer as compact license-plate badges.
+     * ALPR markers remain deliberately independent from enforcement-camera semantics and use the
+     * active full-UI theme accent/container tokens (legacy teal for OG/Bandit); they are nearest-first
+     * capped at 48 so dense urban deployments cannot overwhelm the driving map.
      */
     fun renderAlprCameras(
         map: MapView,
@@ -1554,6 +1556,10 @@ class CarMapOverlayRenderer {
         val normalizedScale = VehicleProfile.normalizeHazardIconScale(hazardIconScale)
         val sizeDp = AlprCameraMarkerDrawables.recommendedAlprCameraSizeDp(normalizedScale)
         val sizePx = AlprCameraMarkerDrawables.recommendedAlprCameraSizePx(normalizedScale, density)
+        val palette = AlprCameraMarkerDrawables.paletteForRuntimeTheme(
+            com.example.theme.RuntimeThemeResolver.current()
+        )
+        val markerStyleKey = AlprCameraMarkerDrawables.StyleKey(sizePx, palette)
 
         visibleAlprCamerasScratch.clear()
         if (showAlprCamerasEnabled) {
@@ -1573,6 +1579,7 @@ class CarMapOverlayRenderer {
 
         var nextSig = if (showAlprCamerasEnabled) 1 else 0
         nextSig = 31 * nextSig + sizePx
+        nextSig = 31 * nextSig + palette.hashCode()
         nextSig = 31 * nextSig + visibleAlprCamerasScratch.size
         for (i in 0 until visibleAlprCamerasScratch.size) {
             val cam = visibleAlprCamerasScratch[i]
@@ -1598,9 +1605,12 @@ class CarMapOverlayRenderer {
         }
 
         val ctx = map.context
-        val iconStyleChanged = lastAlprIconScale != normalizedScale || lastAlprIconDensity != density
+        val iconStyleChanged = lastAlprIconScale != normalizedScale ||
+            lastAlprIconDensity != density ||
+            lastAlprIconPalette != palette
         lastAlprIconScale = normalizedScale
         lastAlprIconDensity = density
+        lastAlprIconPalette = palette
         for (i in 0 until visibleAlprCamerasScratch.size) {
             val cam = visibleAlprCamerasScratch[i]
             val marker = alprCameraMarkerPool[cam.id] ?: Marker(map).also { created ->
@@ -1621,15 +1631,16 @@ class CarMapOverlayRenderer {
             val manufacturerPart = cam.manufacturer.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
             val operatorPart = cam.operatorName.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
             marker.snippet = "OSM/DeFlock privacy layer$manufacturerPart$operatorPart"
-            if (marker.relatedObject != sizePx || iconStyleChanged) {
+            if (marker.relatedObject != markerStyleKey || iconStyleChanged) {
                 ctx?.let { context ->
                     marker.icon = AlprCameraMarkerDrawables.createAlprCameraMarkerDrawable(
                         context = context,
                         sizeDp = sizeDp,
-                        density = density
+                        density = density,
+                        palette = palette
                     )
                 }
-                marker.relatedObject = sizePx
+                marker.relatedObject = markerStyleKey
             }
             alprCameraMarkers.add(marker)
             // Keep enforcement-camera icons visually dominant when deployments overlap: insert
@@ -2226,6 +2237,7 @@ class CarMapOverlayRenderer {
         lastCameraIconDensity = Float.NaN
         lastAlprIconScale = Float.NaN
         lastAlprIconDensity = Float.NaN
+        lastAlprIconPalette = null
         deadReckoningGeoScratch.clear()
         deadReckoningGeoPool.clear()
         cachedDeadReckoningDashEffect = null

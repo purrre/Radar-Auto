@@ -1936,7 +1936,7 @@ internal class PooledPhoneCameraLayerState {
 
 internal class PooledPhoneAlprCameraLayerState {
     val pool = ArrayList<Marker>(MAX_PHONE_ALPR_CAMERA_MARKER_POOL_SIZE)
-    val drawableCache = LinkedHashMap<Int, Drawable>(8, 0.75f, true)
+    val drawableCache = LinkedHashMap<AlprCameraMarkerDrawables.StyleKey, Drawable>(8, 0.75f, true)
     val visibleCamerasScratch = ArrayList<AlprCamera>(MAX_PHONE_ALPR_CAMERA_MARKER_POOL_SIZE)
     var activeCount: Int = 0
     var lastSignature: Int? = null
@@ -1953,10 +1953,13 @@ internal class PooledPhoneAlprCameraLayerState {
         return created
     }
 
-    fun getOrCreateDrawable(sizePx: Int, factory: () -> Drawable): Drawable {
-        drawableCache[sizePx]?.let { return it }
+    fun getOrCreateDrawable(
+        key: AlprCameraMarkerDrawables.StyleKey,
+        factory: () -> Drawable
+    ): Drawable {
+        drawableCache[key]?.let { return it }
         val created = factory()
-        drawableCache[sizePx] = created
+        drawableCache[key] = created
         while (drawableCache.size > 8) {
             val eldest = drawableCache.keys.firstOrNull() ?: break
             drawableCache.remove(eldest)
@@ -4247,14 +4250,18 @@ internal fun RouteOverviewMapCanvas(
         }
     }
 
-    // Render the bounded DeFlock/OpenStreetMap ALPR privacy-awareness layer as compact teal
-    // license-plate badges below enforcement-camera markers (so speed/RLC icons keep priority),
-    // but above road controls, Sabre alerts, routes, and base tiles.
+    // Render the bounded DeFlock/OpenStreetMap ALPR privacy-awareness layer below enforcement-camera
+    // markers (so speed/RLC icons keep priority), but above road controls, Sabre alerts, routes, and
+    // base tiles. OG keeps the original teal badge; full-UI themes use their accent/container tokens.
+    val alprMarkerPalette = remember(runtimeTheme.isFullUiThemeActive, settings.fullUiTheme) {
+        AlprCameraMarkerDrawables.paletteForRuntimeTheme(runtimeTheme)
+    }
     LaunchedEffect(
         mapView,
         settings.showAlprCamerasEnabled,
         alprCameras,
         activeHazardIconScale,
+        alprMarkerPalette,
         currentLocation?.latitude,
         currentLocation?.longitude,
         shouldKeepMapActive
@@ -4281,6 +4288,7 @@ internal fun RouteOverviewMapCanvas(
         var nextSig = if (settings.showAlprCamerasEnabled) 1 else 0
         nextSig = 31 * nextSig + densityBucket
         nextSig = 31 * nextSig + sizePx
+        nextSig = 31 * nextSig + alprMarkerPalette.hashCode()
         nextSig = 31 * nextSig + visibleCameras.size
         for (i in 0 until visibleCameras.size) {
             val cam = visibleCameras[i]
@@ -4363,6 +4371,7 @@ internal fun RouteOverviewMapCanvas(
             )
         }
         insertCeiling = refreshedUpperCeiling.coerceAtLeast(afterSabreFloor)
+        val markerStyleKey = AlprCameraMarkerDrawables.StyleKey(sizePx, alprMarkerPalette)
 
         for (i in 0 until visibleCameras.size) {
             val cam = visibleCameras[i]
@@ -4382,15 +4391,16 @@ internal fun RouteOverviewMapCanvas(
             val operatorPart = cam.operatorName.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
             marker.snippet = "OSM/DeFlock privacy layer$manufacturerPart$operatorPart"
 
-            if (marker.relatedObject != sizePx) {
-                marker.icon = alprCameraPoolState.getOrCreateDrawable(sizePx) {
+            if (marker.relatedObject != markerStyleKey) {
+                marker.icon = alprCameraPoolState.getOrCreateDrawable(markerStyleKey) {
                     AlprCameraMarkerDrawables.createAlprCameraMarkerDrawable(
                         context = context,
                         sizeDp = sizeDp,
-                        density = density
+                        density = density,
+                        palette = alprMarkerPalette
                     )
                 }
-                marker.relatedObject = sizePx
+                marker.relatedObject = markerStyleKey
             }
 
             val currentIdx = overlays.indexOf(marker)
