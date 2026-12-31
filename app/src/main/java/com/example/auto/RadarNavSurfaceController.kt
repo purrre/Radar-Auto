@@ -34,6 +34,7 @@ import com.example.overlays.ProximityRingStyle
 import com.example.overlays.TomTomVectorLabelOverlay
 import com.example.overlays.WzSabreMarkerDrawables
 import com.example.overlays.ZoneLabelBadgeOverlay
+import com.example.maps.FramePacedOsmMapView
 import com.example.phone.RouteDeltaPillModel
 import com.example.phone.RouteOverviewGeometry
 import com.example.phone.RouteOverviewMarkerDrawables
@@ -41,6 +42,7 @@ import com.example.sabre.AheadFilter
 import com.example.sabre.RouteProjectionCache
 import com.example.service.AddressDisplayFormatter
 import com.example.service.MapsConfig
+import com.example.service.SmoothMapManualCameraMotion
 import com.example.service.SpeedAutoZoomController
 import com.example.service.WzSabreBannerManager
 import com.example.state.AaVehicleDisplayConfig
@@ -420,6 +422,7 @@ internal class RadarNavSurfaceController(
         private const val CAR_LOC_BEARING_MAX_ACCURACY_METERS = 25.0f
 
         internal const val POSE_FRAME_INTERVAL_MS: Long = PoseInterpolator.FRAME_INTERVAL_MS
+        private const val MANUAL_CAMERA_FALLBACK_FRAME_MS: Long = 16L
         internal const val SABRE_SURFACE_UPDATE_MIN_INTERVAL_MS: Long = 250L
         internal const val OVERLAY_REBUILD_MIN_INTERVAL_MS: Long = 1_000L
         internal const val OVERLAY_REBUILD_MIN_DISPLACEMENT_METERS: Double = 20.0
@@ -1376,8 +1379,9 @@ internal class RadarNavSurfaceController(
     private var lastVehicleAvatarKey: VehicleAvatarRenderKey? = null
     private var detectorGpsPoisObserverJob: Job? = null
     private val circleDrawableCache = mutableMapOf<String, Drawable>()
-    private var panScrollResidualX: Float = 0f
-    private var panScrollResidualY: Float = 0f
+    private val manualCameraMotion = SmoothMapManualCameraMotion()
+    private var isManualCameraFrameCallbackScheduled: Boolean = false
+    private var scheduledManualCameraFrameViewRef: WeakReference<View>? = null
     private var lastPanOrientationDeg: Float = Float.NaN
     private var lastRouteCorridorWasActive: Boolean = false
     private var lastValidTravelHeadingDeg: Float? = null
@@ -1431,6 +1435,7 @@ internal class RadarNavSurfaceController(
     private var attachedSurfaceRootRef: WeakReference<View>? = null
     private val mapWindowLocScratch = IntArray(2)
     private val viewWindowLocScratch = IntArray(2)
+    private val panRotationScratch = FloatArray(2)
 
     private val rootPreDrawOffsetGuard = android.view.ViewTreeObserver.OnPreDrawListener {
         val map = screen.osmMapView
@@ -1788,6 +1793,86 @@ internal class RadarNavSurfaceController(
         }
     }
 
+    private fun canRunManualCameraFrame(): Boolean =
+        screen.osmMapView != null &&
+            !screen.isOsmMapPaused &&
+            screen.presentation?.isShowing == true &&
+            screen.virtualDisplay != null
+
+    private fun cancelPendingManualCameraFrameCallbacks() {
+        surfaceHandler.removeCallbacks(manualCameraFrameRunnable)
+        scheduledManualCameraFrameViewRef?.get()?.removeCallbacks(manualCameraFrameRunnable)
+        screen.presentation?.window?.decorView?.removeCallbacks(manualCameraFrameRunnable)
+        screen.osmMapView?.removeCallbacks(manualCameraFrameRunnable)
+        scheduledManualCameraFrameViewRef = null
+    }
+
+    private fun scheduleManualCameraFrame() {
+        if (isManualCameraFrameCallbackScheduled || !canRunManualCameraFrame()) return
+        cancelPendingManualCameraFrameCallbacks()
+        isManualCameraFrameCallbackScheduled = true
+        val decorView = screen.presentation?.window?.decorView
+        val mapView = screen.osmMapView
+        val frameView = when {
+            decorView != null && decorView.isAttachedToWindow -> decorView
+            mapView != null && mapView.isAttachedToWindow -> mapView
+            else -> null
+        }
+        if (frameView != null) {
+            scheduledManualCameraFrameViewRef = WeakReference(frameView)
+            frameView.postOnAnimation(manualCameraFrameRunnable)
+        } else {
+            scheduledManualCameraFrameViewRef = null
+            surfaceHandler.postDelayed(manualCameraFrameRunnable, MANUAL_CAMERA_FALLBACK_FRAME_MS)
+        }
+    }
+
+    private val manualCameraFrameRunnable = object : Runnable {
+        override fun run() {
+            isManualCameraFrameCallbackScheduled = false
+            scheduledManualCameraFrameViewRef = null
+            if (!canRunManualCameraFrame()) {
+                cancelManualCameraMotion()
+                return
+            }
+            val map = screen.osmMapView ?: run {
+                cancelManualCameraMotion()
+                return
+            }
+            val frame = manualCameraMotion.drainFrame(SystemClock.uptimeMillis())
+            var visualMutated = false
+            if (!frame.pan.isZero) {
+                if (map is FramePacedOsmMapView) {
+                    map.scrollByImmediately(frame.pan.x, frame.pan.y)
+                } else {
+                    map.scrollBy(frame.pan.x, frame.pan.y)
+                }
+                visualMutated = true
+            }
+            frame.zoomLevel?.let { targetZoom ->
+                if (abs(targetZoom - map.zoomLevelDouble) > 0.0005) {
+                    val appliedZoom = map.controller.setZoom(targetZoom)
+                    screen.currentZoomLevel = if (appliedZoom.isFinite()) appliedZoom else targetZoom
+                    visualMutated = true
+                } else {
+                    screen.currentZoomLevel = map.zoomLevelDouble
+                }
+            }
+            if (visualMutated) {
+                screen.hudBinder.updateHudOverlay()
+            }
+            if (frame.shouldContinue && canRunManualCameraFrame()) {
+                scheduleManualCameraFrame()
+            }
+        }
+    }
+
+    private fun cancelManualCameraMotion() {
+        manualCameraMotion.cancelAll()
+        isManualCameraFrameCallbackScheduled = false
+        cancelPendingManualCameraFrameCallbacks()
+    }
+
     internal fun syncActiveRouteProjectionCache(
         routePoints: List<LatLngPoint> = screen.routePoints
     ): RouteProjectionCache? {
@@ -2134,7 +2219,7 @@ internal class RadarNavSurfaceController(
                 isCompactLowDpi = screen.viewportMetrics.isCompactLowDpi
             )
             screen.currentZoomLevel = initialZoom
-            val mapView = object : MapView(carContext, cachedProvider, null, null) {
+            val mapView = object : FramePacedOsmMapView(carContext, cachedProvider, null, null) {
                 override fun setMapCenterOffset(mapCenterOffsetX: Int, mapCenterOffsetY: Int) {
                     if (isApplyingAuthoritativeMapOffset) {
                         super.setMapCenterOffset(mapCenterOffsetX, mapCenterOffsetY)
@@ -2343,9 +2428,27 @@ internal class RadarNavSurfaceController(
     }
 
     internal fun onFling(velocityX: Float, velocityY: Float) {
-        val dx = (-velocityX * 0.08f).coerceIn(-220f, 220f)
-        val dy = (-velocityY * 0.08f).coerceIn(-220f, 220f)
-        handlePanScroll(dx, dy)
+        if (!velocityX.isFinite() || !velocityY.isFinite()) return
+        val map = screen.osmMapView ?: return
+        screen.isMapPanned = true
+        lastMapPanAtMs = System.currentTimeMillis()
+        screen.speedAutoZoomController.pauseForManualZoom()
+        val orientationDeg = if (map.mapOrientation.isFinite()) map.mapOrientation else 0f
+        rotatePanScrollDeltaInto(
+            distanceX = -velocityX,
+            distanceY = -velocityY,
+            mapOrientationDeg = orientationDeg
+        )
+        val started = manualCameraMotion.ingestFling(
+            velocityXpxPerSec = panRotationScratch[0],
+            velocityYpxPerSec = panRotationScratch[1],
+            nowMs = SystemClock.uptimeMillis()
+        )
+        if (started) {
+            scheduleManualCameraFrame()
+        } else {
+            screen.hudBinder.updateHudOverlay()
+        }
     }
 
     internal fun isEmptyMapTap(x: Float, y: Float): Boolean {
@@ -2445,32 +2548,53 @@ internal class RadarNavSurfaceController(
         return rotatedDx to rotatedDy
     }
 
+    /** Allocation-free rotation variant for dense SurfaceCallback pan/fling streams. */
+    private fun rotatePanScrollDeltaInto(
+        distanceX: Float,
+        distanceY: Float,
+        mapOrientationDeg: Float,
+        out: FloatArray = panRotationScratch
+    ) {
+        if (!distanceX.isFinite() || !distanceY.isFinite() || out.size < 2) {
+            if (out.size >= 2) {
+                out[0] = 0f
+                out[1] = 0f
+            }
+            return
+        }
+        val orientationDeg = if (mapOrientationDeg.isFinite()) mapOrientationDeg else 0f
+        if (abs(orientationDeg) <= 0.05f) {
+            out[0] = distanceX
+            out[1] = distanceY
+            return
+        }
+        val rad = Math.toRadians(orientationDeg.toDouble())
+        val cosTheta = cos(rad)
+        val sinTheta = sin(rad)
+        out[0] = (distanceX * cosTheta + distanceY * sinTheta).toFloat()
+        out[1] = (-distanceX * sinTheta + distanceY * cosTheta).toFloat()
+    }
+
     internal fun handlePanScroll(distanceX: Float, distanceY: Float) {
         if (!distanceX.isFinite() || !distanceY.isFinite()) return
         screen.isMapPanned = true
         lastMapPanAtMs = System.currentTimeMillis()
         screen.speedAutoZoomController.pauseForManualZoom()
-        screen.osmMapView?.let { map ->
-            resetVerticalMapCenterOffsetImmediate(map)
-            val orientationDeg = if (map.mapOrientation.isFinite()) map.mapOrientation else 0f
-            if (!lastPanOrientationDeg.isFinite() || abs(orientationDeg - lastPanOrientationDeg) > 1f) {
-                panScrollResidualX = 0f
-                panScrollResidualY = 0f
-                lastPanOrientationDeg = orientationDeg
-            }
-            val (rotDx, rotDy) = computeRotatedPanScrollDelta(distanceX, distanceY, orientationDeg)
-            val totalX = panScrollResidualX + rotDx
-            val totalY = panScrollResidualY + rotDy
-            val stepX = totalX.roundToInt()
-            val stepY = totalY.roundToInt()
-            panScrollResidualX = totalX - stepX
-            panScrollResidualY = totalY - stepY
-            if (stepX != 0 || stepY != 0) {
-                map.scrollBy(stepX, stepY)
-                map.invalidate()
-            }
+        val map = screen.osmMapView ?: run {
+            screen.hudBinder.updateHudOverlay()
+            return
         }
-        screen.hudBinder.updateHudOverlay()
+        if (resetVerticalMapCenterOffsetImmediate(map) && !screen.isOsmMapPaused) {
+            map.invalidate()
+        }
+        val orientationDeg = if (map.mapOrientation.isFinite()) map.mapOrientation else 0f
+        if (!lastPanOrientationDeg.isFinite() || abs(orientationDeg - lastPanOrientationDeg) > 1f) {
+            manualCameraMotion.clearPan()
+            lastPanOrientationDeg = orientationDeg
+        }
+        rotatePanScrollDeltaInto(distanceX, distanceY, orientationDeg)
+        manualCameraMotion.ingestPan(panRotationScratch[0], panRotationScratch[1])
+        scheduleManualCameraFrame()
     }
 
     private fun resolveMaxMapZoom(): Double =
@@ -2481,28 +2605,31 @@ internal class RadarNavSurfaceController(
         }
 
     internal fun handleMapScale(scaleFactor: Float) {
-        if (scaleFactor <= 0f || scaleFactor == 1f) return
+        if (!scaleFactor.isFinite() || scaleFactor <= 0f || scaleFactor == 1f) return
         screen.speedAutoZoomController.pauseForManualZoom()
-        val delta = kotlin.math.ln(scaleFactor.toDouble()) / kotlin.math.ln(2.0)
         val baseZoom = screen.osmMapView?.zoomLevelDouble ?: screen.currentZoomLevel
-        val targetZoom = (baseZoom + delta).coerceIn(3.0, resolveMaxMapZoom())
-        screen.currentZoomLevel = targetZoom
-        screen.osmMapView?.let { map ->
-            map.controller.setZoom(targetZoom)
-            map.invalidate()
+        val targetZoom = manualCameraMotion.ingestScale(
+            scaleFactor = scaleFactor,
+            currentZoomLevel = baseZoom,
+            maxZoom = resolveMaxMapZoom()
+        )
+        if (targetZoom != null) {
+            scheduleManualCameraFrame()
+        } else {
+            screen.hudBinder.updateHudOverlay()
         }
-        screen.hudBinder.updateHudOverlay()
     }
 
     internal fun handleZoomIn(): Double {
         screen.speedAutoZoomController.pauseForManualZoom()
         val baseZoom = screen.osmMapView?.zoomLevelDouble ?: screen.currentZoomLevel
-        val targetZoom = (baseZoom + 1.0).coerceIn(3.0, resolveMaxMapZoom())
-        screen.currentZoomLevel = targetZoom
-        screen.osmMapView?.let { map ->
-            map.controller.setZoom(targetZoom)
-            map.invalidate()
-        }
+        val targetZoom = manualCameraMotion.startAnimatedZoomBy(
+            zoomDelta = 1.0,
+            currentZoomLevel = baseZoom,
+            nowMs = SystemClock.uptimeMillis(),
+            maxZoom = resolveMaxMapZoom()
+        ) ?: (baseZoom + 1.0).coerceIn(3.0, resolveMaxMapZoom())
+        scheduleManualCameraFrame()
         screen.hudBinder.updateHudOverlay()
         return targetZoom
     }
@@ -2510,21 +2637,21 @@ internal class RadarNavSurfaceController(
     internal fun handleZoomOut(): Double {
         screen.speedAutoZoomController.pauseForManualZoom()
         val baseZoom = screen.osmMapView?.zoomLevelDouble ?: screen.currentZoomLevel
-        val targetZoom = (baseZoom - 1.0).coerceIn(3.0, resolveMaxMapZoom())
-        screen.currentZoomLevel = targetZoom
-        screen.osmMapView?.let { map ->
-            map.controller.setZoom(targetZoom)
-            map.invalidate()
-        }
+        val targetZoom = manualCameraMotion.startAnimatedZoomBy(
+            zoomDelta = -1.0,
+            currentZoomLevel = baseZoom,
+            nowMs = SystemClock.uptimeMillis(),
+            maxZoom = resolveMaxMapZoom()
+        ) ?: (baseZoom - 1.0).coerceIn(3.0, resolveMaxMapZoom())
+        scheduleManualCameraFrame()
         screen.hudBinder.updateHudOverlay()
         return targetZoom
     }
 
     internal fun handleRecenter() {
+        cancelManualCameraMotion()
         screen.isMapPanned = false
         lastMapPanAtMs = 0L
-        panScrollResidualX = 0f
-        panScrollResidualY = 0f
         lastPanOrientationDeg = Float.NaN
         if (screen.completedTripSummary != null) {
             screen.lastFramedArrivalKey = null
@@ -2959,11 +3086,10 @@ internal class RadarNavSurfaceController(
             hasCompletedTripSummary = screen.completedTripSummary != null
         )
         if (shouldAutoResumeGarageExit || shouldAutoRecenterPan) {
+            cancelManualCameraMotion()
             screen.isMapPanned = false
             screen.isInPanMode = false
             lastMapPanAtMs = 0L
-            panScrollResidualX = 0f
-            panScrollResidualY = 0f
             lastPanOrientationDeg = Float.NaN
             screen.speedAutoZoomController.resumeAutoZoom()
             map.controller.stopAnimation(false)
@@ -3223,6 +3349,7 @@ internal class RadarNavSurfaceController(
                         isCompactLowDpi = screen.viewportMetrics.isCompactLowDpi
                     )
                     if (nextZoom != null) {
+                        cancelManualCameraMotion()
                         screen.currentZoomLevel = nextZoom
                         map.controller.setZoom(nextZoom)
                     }
@@ -3389,6 +3516,7 @@ internal class RadarNavSurfaceController(
 
     internal fun frameArrivalFullRouteCamera(animate: Boolean) {
         stopPoseFrameLoop()
+        cancelManualCameraMotion()
         val summary = screen.completedTripSummary ?: return
         val map = screen.osmMapView ?: return
         if (map.width <= 0 || map.height <= 0) return
@@ -3728,6 +3856,7 @@ internal class RadarNavSurfaceController(
                 screen.lastAppliedMapOrientationDeg = 0f
                 map.setMapOrientation(0f)
                 resetVerticalMapCenterOffsetImmediate(map)
+                cancelManualCameraMotion()
                 runCatching {
                     map.zoomToBoundingBox(bbox, false, padPx)
                 }
@@ -3853,6 +3982,7 @@ internal class RadarNavSurfaceController(
             val maxZoom = if (isSatellite) SpeedAutoZoomController.SATELLITE_MAX_ZOOM else 19.0
             map.maxZoomLevel = maxZoom
             if (isSatellite && map.zoomLevelDouble > SpeedAutoZoomController.SATELLITE_MAX_ZOOM) {
+                cancelManualCameraMotion()
                 screen.currentZoomLevel = SpeedAutoZoomController.SATELLITE_MAX_ZOOM
                 map.controller.setZoom(SpeedAutoZoomController.SATELLITE_MAX_ZOOM)
             }
@@ -3874,6 +4004,7 @@ internal class RadarNavSurfaceController(
     }
 
     internal fun releaseSurfaceResources() {
+        cancelManualCameraMotion()
         stopPoseFrameLoop()
         poseInterpolator.reset()
         lastPoseFrameSpeedMph = 0.0

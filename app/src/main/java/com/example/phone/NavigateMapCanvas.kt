@@ -75,6 +75,7 @@ import com.example.auto.AutoViewportMetrics
 import com.example.auto.CarMapOverlayRenderer
 import com.example.auto.HeadingSmoother
 import com.example.auto.MapThemeResolver
+import com.example.maps.FramePacedOsmMapView
 import com.example.overlays.BanditAvatarRenderState
 import com.example.overlays.ProximityRingStyle
 import com.example.overlays.TomTomVectorLabelOverlay
@@ -2116,7 +2117,7 @@ internal fun RouteOverviewMapCanvas(
             context,
             initialStack.baseTileSource
         )
-        MapView(context, cachedProvider, null, null).apply {
+        FramePacedOsmMapView(context, cachedProvider, null, null).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -3492,6 +3493,7 @@ internal fun RouteOverviewMapCanvas(
         isUserPanned = true
         beginProgrammaticCameraStep(animWindowMs = 520L)
         resetPhoneMapCenterOffsetImmediate()
+        mapView.cancelFramePacedInput()
         val targetZoom = maxOf(mapView.zoomLevelDouble, PARKED_PIN_FOCUS_MIN_ZOOM)
         mapView.controller.animateTo(
             GeoPoint(pin.lat, pin.lon),
@@ -4468,6 +4470,7 @@ internal fun RouteOverviewMapCanvas(
                     overviewModeNow = true,
                     anchorPctNow = latestAaCarVerticalAnchorPct
                 )
+                mapView.cancelFramePacedInput()
                 runCatching {
                     mapView.zoomToBoundingBox(bbox, true, padPx)
                 }
@@ -4531,6 +4534,7 @@ internal fun RouteOverviewMapCanvas(
                 overviewModeNow = overviewNow,
                 anchorPctNow = latestAaCarVerticalAnchorPct
             )
+            mapView.cancelFramePacedInput()
             mapView.controller.animateTo(
                 GeoPoint(currentLocation.latitude, currentLocation.longitude),
                 14.5,
